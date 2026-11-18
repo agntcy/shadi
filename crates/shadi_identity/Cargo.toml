@@ -23,6 +23,7 @@ uuid = { version = "1", features = ["v4"] }
 slim_bindings = { package = "agntcy-slim-bindings", version = "3.5.1" }
 # SLIM's synchronous `Verifier` trait, implemented by `DidKeyVerifier`.
 slim_auth = { package = "agntcy-slim-auth", version = "0.19.0" }
+zeroize = "1.8"
 # Not used directly: holds the transitive mls-rs line together. slim-persistence
 # 0.1.1 moved to mls-rs 0.56 in a patch release while slim-mls 0.3.10 is on 0.54,
 # so an unpinned resolve links both (agntcy/shadi#338, agntcy/slim#2142).
