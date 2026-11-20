@@ -453,9 +453,9 @@ pub(crate) fn read_seed_input(
 ) -> Result<Vec<u8>, String> {
     if let Some(key_ref) = key_ref {
         let store = default_secret_store();
-        let secret = store
-            .get(key_ref)
-            .map_err(|_| format!("keychain lookup failed for {}", key_ref))?;
+        let secret = store.get(key_ref).map_err(|err| {
+            lookup_failure(format!("keychain lookup failed for {key_ref}"), &err)
+        })?;
         return Ok(secret.expose(|bytes| bytes.to_vec()));
     }
 
