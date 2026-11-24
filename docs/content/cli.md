@@ -48,11 +48,11 @@ cargo run -p agntcy-shadi-cli -- [FLAGS] -- [COMMAND]
 
 ### Secret backend selection
 
-By default `shadictl` uses the OS keychain. To use 1Password instead, set:
+By default `shadictl` uses the platform store: the macOS keychain on macOS, the SQLCipher keyring file on Linux. To use 1Password instead, set:
 
 | Env var | Description | Default |
 |---------|-------------|---------|
-| `SHADI_SECRET_BACKEND` | Backend selection (`onepassword` or `keychain`) | `keychain` |
+| `SHADI_SECRET_BACKEND` | Backend selection: `platform` or `onepassword`, the same on every platform | `platform` |
 | `SHADI_OP_VAULT` | 1Password vault name | `shadi` |
 | `SHADI_OP_ACCOUNT` | 1Password account (for multi-account setups) | auto |
 

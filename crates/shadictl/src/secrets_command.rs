@@ -17,34 +17,32 @@ pub(crate) fn secrets_list(prefix: Option<&str>) {
 
 /// Show the current secret backend configuration.
 pub(crate) fn secrets_backend() {
-    let selected = std::env::var("SHADI_SECRET_BACKEND").unwrap_or_else(|_| "keychain".to_string());
-    println!("Backend: {}", selected);
-
-    match selected.as_str() {
-        "1password" | "op" => {
-            if let Ok(vault) = std::env::var("SHADI_OP_VAULT") {
-                println!("Vault:   {}", vault);
-            }
-            if let Ok(account) = std::env::var("SHADI_OP_ACCOUNT") {
-                println!("Account: {}", account);
-            }
-        }
-        "keychain" => {
-            #[cfg(target_os = "macos")]
-            println!("Type:    macOS Security Framework");
-            #[cfg(target_os = "linux")]
-            for line in keyring_lines(&agent_secrets::platform::keyring_config()) {
-                println!("{line}");
-            }
-            #[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
-            println!("Type:    noop (no native keychain on this platform)");
-            #[cfg(windows)]
-            println!("Type:    Windows Credential Manager");
-        }
-        _ => {
-            println!("Type:    unknown");
-        }
+    for line in backend_lines() {
+        println!("{line}");
     }
+}
+
+/// What `secrets backend` prints, following the store `agent_secrets` selects.
+fn backend_lines() -> Vec<String> {
+    let selected = agent_secrets::platform::selected_backend();
+    let mut lines = vec![format!("Backend: {selected}")];
+
+    if selected == "onepassword" {
+        if let Ok(vault) = std::env::var("SHADI_OP_VAULT") {
+            lines.push(format!("Vault:   {vault}"));
+        }
+        if let Ok(account) = std::env::var("SHADI_OP_ACCOUNT") {
+            lines.push(format!("Account: {account}"));
+        }
+    } else {
+        #[cfg(target_os = "macos")]
+        lines.push("Type:    macOS Security Framework".to_string());
+        #[cfg(target_os = "linux")]
+        lines.extend(keyring_lines(&agent_secrets::platform::keyring_config()));
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        lines.push("Type:    noop (no native secret store on this platform)".to_string());
+    }
+    lines
 }
 
 /// What `secrets backend` says about the Linux keyring file: whether it is on,
@@ -280,28 +278,31 @@ mod tests {
 
     #[test]
     fn secrets_backend_1password_variant() {
-        // Temporarily set env to exercise the 1password branch.
-        std::env::set_var("SHADI_SECRET_BACKEND", "1password");
+        let _guard = crate::lock_test_env();
+        std::env::set_var("SHADI_SECRET_BACKEND", "onepassword");
         std::env::set_var("SHADI_OP_VAULT", "test-vault");
         std::env::set_var("SHADI_OP_ACCOUNT", "test-account");
-        secrets_backend();
+        let lines = backend_lines();
         std::env::remove_var("SHADI_SECRET_BACKEND");
         std::env::remove_var("SHADI_OP_VAULT");
         std::env::remove_var("SHADI_OP_ACCOUNT");
+        assert_eq!(lines[0], "Backend: onepassword");
+        assert!(lines.iter().any(|l| l == "Vault:   test-vault"), "{lines:?}");
+        assert!(lines.iter().any(|l| l == "Account: test-account"), "{lines:?}");
+        assert!(!lines.join("\n").contains("unknown"), "{lines:?}");
     }
 
     #[test]
-    fn secrets_backend_op_alias() {
-        std::env::set_var("SHADI_SECRET_BACKEND", "op");
-        secrets_backend();
+    fn secrets_backend_unset_platform_or_op_alias_is_platform() {
+        let _guard = crate::lock_test_env();
         std::env::remove_var("SHADI_SECRET_BACKEND");
-    }
-
-    #[test]
-    fn secrets_backend_unknown_variant() {
-        std::env::set_var("SHADI_SECRET_BACKEND", "custom-backend");
-        secrets_backend();
-        std::env::remove_var("SHADI_SECRET_BACKEND");
+        assert_eq!(backend_lines()[0], "Backend: platform");
+        for value in ["platform", "op"] {
+            std::env::set_var("SHADI_SECRET_BACKEND", value);
+            let lines = backend_lines();
+            std::env::remove_var("SHADI_SECRET_BACKEND");
+            assert_eq!(lines[0], "Backend: platform");
+        }
     }
 
     #[test]
