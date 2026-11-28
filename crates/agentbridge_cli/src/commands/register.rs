@@ -54,10 +54,24 @@ pub struct DirPublishOptions<'a> {
 #[derive(Clone, Copy)]
 pub struct ListenerOptions<'a> {
     pub slim_endpoint: Option<&'a str>,
+    /// The SLIM node to tell others to reach this agent at, when that is not
+    /// where it attaches itself: a container's published port, an ingress
+    /// hostname. `None` means they coincide, as they do on one host.
+    pub slim_advertise: Option<&'a str>,
     pub a2a_listen: Option<&'a str>,
     pub a2a_binding: A2ABinding,
     pub admission_policy: Option<&'a Path>,
     pub verbose: bool,
+}
+
+impl<'a> ListenerOptions<'a> {
+    /// The SLIM node a card, locator or descriptor should name. The dialled
+    /// endpoint stands in for it, since one host reads both the same way, and
+    /// there is nothing to advertise without a listener to reach.
+    fn advertised_slim(&self) -> Option<&'a str> {
+        self.slim_endpoint
+            .map(|endpoint| self.slim_advertise.unwrap_or(endpoint))
+    }
 }
 
 /// Start a registered adapter server for a named tool.
@@ -351,7 +365,11 @@ fn start_listeners(
         a2a_binding,
         admission_policy,
         verbose,
+        ..
     } = listeners;
+    // Everything a reader elsewhere is told to dial, as against `slim_endpoint`
+    // below, which is only how this process reaches its own node.
+    let advertised = listeners.advertised_slim();
     // Don't announce an instance that can't start: the A2A address must be
     // free. Unannounced, SLIM still serves when a second listener fails.
     if let Some(listen) = a2a_listen.filter(|_| super::announce::enabled()) {
@@ -368,7 +386,7 @@ fn start_listeners(
     let locators = super::announce::listener_locators(
         tool,
         did.as_deref(),
-        slim_endpoint,
+        advertised,
         a2a_listen,
         a2a_binding,
         card_interface_url,
@@ -376,13 +394,13 @@ fn start_listeners(
     let (card_tool, card_did, card_slim, card_listen) = (
         tool.to_string(),
         did.clone(),
-        slim_endpoint.map(str::to_string),
+        advertised.map(str::to_string),
         a2a_listen.map(str::to_string),
     );
     let announcement = super::announce::start(
         tool,
         did.as_deref(),
-        slim_endpoint,
+        advertised,
         a2a_listen.map(|_| a2a_binding),
         locators,
         serves_card,
@@ -406,7 +424,7 @@ fn start_listeners(
             let http_adapter = Arc::clone(&adapter);
             let http_tool = tool.to_string();
             let http_listen = listen.to_string();
-            let http_slim = slim_endpoint.map(str::to_string);
+            let http_slim = advertised.map(str::to_string);
             let announced = announcement.as_ref().map(|a| a.written());
             let http_policy = admission_policy.map(Path::to_path_buf);
             std::thread::spawn(move || {
@@ -469,7 +487,10 @@ fn start_listeners(
         run_slim_listener(
             tool,
             adapter,
-            endpoint,
+            SlimNode {
+                dial: endpoint,
+                advertised: advertised.unwrap_or(endpoint),
+            },
             a2a_listen,
             a2a_binding,
             dir_publish.as_ref(),
@@ -1130,7 +1151,9 @@ struct AgentBridgeRequestHandler {
     ready: Arc<Notify>,
     agent_id: String,
     agent_did: Option<String>,
-    slim_endpoint: Option<String>,
+    /// The node this agent's card names, which is not the one the executor
+    /// dials: that card answers readers elsewhere.
+    advertised_slim: Option<String>,
     a2a_listen: Option<String>,
     a2a_binding: A2ABinding,
     session_bound: bool,
@@ -1154,7 +1177,7 @@ impl AgentBridgeRequestHandler {
         adapter: Arc<dyn CliAdapter>,
         agent_id: &str,
         agent_did: Option<&str>,
-        slim_endpoint: Option<&str>,
+        slim: Option<SlimNode<'_>>,
         a2a_listen: Option<&str>,
         a2a_binding: A2ABinding,
         ready: Arc<Notify>,
@@ -1169,7 +1192,9 @@ impl AgentBridgeRequestHandler {
                 AgentBridgeExecutor {
                     adapter,
                     agent_did: agent_did.clone(),
-                    slim_endpoint: slim_endpoint.map(str::to_string),
+                    // The executor sends from here, so it takes the node this
+                    // process attaches to, not the one its card names.
+                    slim_endpoint: slim.map(|slim| slim.dial.to_string()),
                     verbose,
                     egress,
                     gate,
@@ -1180,7 +1205,7 @@ impl AgentBridgeRequestHandler {
             ready,
             agent_id: agent_id.to_string(),
             agent_did,
-            slim_endpoint: slim_endpoint.map(str::to_string),
+            advertised_slim: slim.map(|slim| slim.advertised.to_string()),
             a2a_listen: a2a_listen.map(str::to_string),
             a2a_binding,
             session_bound,
@@ -1289,7 +1314,7 @@ impl RequestHandler for AgentBridgeRequestHandler {
         Ok(build_agent_card(
             &self.agent_id,
             self.agent_did.as_deref(),
-            self.slim_endpoint.as_deref(),
+            self.advertised_slim.as_deref(),
             self.a2a_listen.as_deref(),
             self.a2a_binding,
         ))
@@ -1498,16 +1523,30 @@ fn admission_banner(mode: shadi_identity::SlimAdmission, member_count: usize) ->
 /// sandbox; then [`listener_admission`] and, under open admission,
 /// [`open_admission_gate_check`], both before connecting to SLIM; then the SLIM
 /// connection and app ([`open_listener_app`]); then `credential_gate`.
+/// Where a SLIM listener attaches, and the node a reader elsewhere is told to
+/// reach it at. They are the same string on one host and differ behind a
+/// published container port or an ingress, so they are carried together
+/// rather than as two addresses that look alike.
+#[derive(Clone, Copy)]
+struct SlimNode<'a> {
+    dial: &'a str,
+    advertised: &'a str,
+}
+
 fn run_slim_listener(
     agent_id: &str,
     adapter: Arc<dyn CliAdapter>,
-    endpoint: &str,
+    node: SlimNode<'_>,
     a2a_listen: Option<&str>,
     a2a_binding: A2ABinding,
     dir_publish: Option<&DirPublishOptions>,
     admission_policy: Option<&Path>,
     verbose: bool,
 ) -> Result<(), String> {
+    let SlimNode {
+        dial: endpoint,
+        advertised,
+    } = node;
     require_sandbox_enforced(agent_id, endpoint)?;
     // Before any SLIM connection, so a refused mode leaves nothing half-started.
     // (`credential_gate` below stays where it was: it needs the listener's DID.)
@@ -1591,7 +1630,9 @@ fn run_slim_listener(
 
     if let Some(opts) = dir_publish {
         let did = (!did.is_empty()).then_some(did.as_str());
-        if let Err(e) = publish_card_to_dir(agent_id, Some(endpoint), a2a_listen, a2a_binding, did, opts) {
+        if let Err(e) =
+            publish_card_to_dir(agent_id, Some(advertised), a2a_listen, a2a_binding, did, opts)
+        {
             eprintln!("[agentbridge] DIR publish failed: {e}");
         }
     }
@@ -1612,7 +1653,7 @@ fn run_slim_listener(
         adapter,
         agent_id,
         (!did.is_empty()).then_some(did.as_str()),
-        Some(endpoint),
+        Some(node),
         a2a_listen,
         a2a_binding,
         ready,
@@ -2672,6 +2713,7 @@ mod tests {
             &[],
             ListenerOptions {
                 slim_endpoint: None,
+                slim_advertise: None,
                 a2a_listen: None,
                 a2a_binding: A2ABinding::Grpc,
                 admission_policy: None,
@@ -3318,6 +3360,40 @@ test push ... FAILED
             None,
             session_bound,
         )
+    }
+
+    /// One `SlimNode` answers both of a listener's questions, and they are
+    /// not the same question: the card it hands a caller names the advertised
+    /// node, while the executor's onward send dials the one it attached to.
+    #[tokio::test]
+    async fn the_listeners_own_card_names_the_advertised_node() {
+        let handler = AgentBridgeRequestHandler::new(
+            Arc::new(SilentAdapter(shadi_mas::AgentId("copilot".to_string()))),
+            "copilot",
+            Some("did:key:zKey"),
+            Some(SlimNode {
+                dial: "127.0.0.1:47660",
+                advertised: "slim.example.org:443",
+            }),
+            None,
+            A2ABinding::Grpc,
+            Arc::new(Notify::new()),
+            false,
+            egress::policy(),
+            None,
+            false,
+        );
+        let card = handler
+            .get_extended_agent_card(
+                &A2AServiceParams::default(),
+                GetExtendedAgentCardRequest { tenant: None },
+            )
+            .await
+            .expect("the listener answers with its card");
+        assert_eq!(
+            card.supported_interfaces[0].url,
+            "slim://slim.example.org:443/agntcy/shadi/zKey-a2a"
+        );
     }
 
     #[test]
@@ -4797,6 +4873,89 @@ test push ... FAILED
         );
     }
 
+    /// The point of `--slim-advertise`: what the card tells a reader to dial
+    /// is the advertised node, and the loopback address this agent attaches
+    /// to appears nowhere in it.
+    #[test]
+    fn an_advertised_node_replaces_the_dialled_one_in_the_card() {
+        let listeners = ListenerOptions {
+            slim_endpoint: Some("127.0.0.1:47660"),
+            slim_advertise: Some("slim.example.org:443"),
+            a2a_listen: None,
+            a2a_binding: A2ABinding::Grpc,
+            admission_policy: None,
+            verbose: false,
+        };
+        let card = build_agent_card(
+            "copilot",
+            Some("did:key:zKey"),
+            listeners.advertised_slim(),
+            None,
+            A2ABinding::Grpc,
+        );
+        assert_eq!(
+            card.supported_interfaces[0].url,
+            "slim://slim.example.org:443/agntcy/shadi/zKey-a2a"
+        );
+        let card = serde_json::to_string(&card).expect("card serializes");
+        assert!(!card.contains("127.0.0.1"), "{card}");
+    }
+
+    /// The node is the only half that moves: the name stays the agent's DID,
+    /// which reads the same from anywhere.
+    #[test]
+    fn advertising_another_node_keeps_the_did_derived_name() {
+        for (endpoint, advertise) in [
+            (Some("127.0.0.1:47660"), None),
+            (Some("127.0.0.1:47660"), Some("slim.example.org:443")),
+            (Some("127.0.0.1:47660"), Some("https://node-b:47357/")),
+        ] {
+            let listeners = ListenerOptions {
+                slim_endpoint: endpoint,
+                slim_advertise: advertise,
+                a2a_listen: None,
+                a2a_binding: A2ABinding::Grpc,
+                admission_policy: None,
+                verbose: false,
+            };
+            let card = build_agent_card(
+                "copilot",
+                Some("did:key:zKey"),
+                listeners.advertised_slim(),
+                None,
+                A2ABinding::Grpc,
+            );
+            assert!(
+                card.supported_interfaces[0].url.ends_with("/agntcy/shadi/zKey-a2a"),
+                "{advertise:?}: {}",
+                card.supported_interfaces[0].url
+            );
+        }
+    }
+
+    /// Without the flag the two questions still share one answer, so nothing
+    /// an existing run publishes changes.
+    #[test]
+    fn without_the_flag_the_dialled_node_is_the_advertised_one() {
+        let listeners = ListenerOptions {
+            slim_endpoint: Some("127.0.0.1:47660"),
+            slim_advertise: None,
+            a2a_listen: None,
+            a2a_binding: A2ABinding::Grpc,
+            admission_policy: None,
+            verbose: false,
+        };
+        assert_eq!(listeners.advertised_slim(), Some("127.0.0.1:47660"));
+        // And an advertised node never conjures a listener that isn't there,
+        // which `slim_advertisable` refuses at the command line anyway.
+        let none = ListenerOptions {
+            slim_endpoint: None,
+            slim_advertise: Some("slim.example.org:443"),
+            ..listeners
+        };
+        assert_eq!(none.advertised_slim(), None);
+    }
+
     #[test]
     fn build_agent_card_has_no_interfaces_without_endpoint() {
         let card = build_agent_card("copilot", None, None, None, A2ABinding::Grpc);
@@ -5050,7 +5209,10 @@ test push ... FAILED
             Arc::new(EchoAdapter(shadi_mas::AgentId(agent_id.to_string()))),
             agent_id,
             Some(did.as_str()),
-            Some(endpoint),
+            Some(SlimNode {
+                dial: endpoint,
+                advertised: endpoint,
+            }),
             None,
             A2ABinding::Grpc,
             Arc::new(Notify::new()),
