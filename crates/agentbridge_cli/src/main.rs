@@ -64,6 +64,14 @@ enum Cmd {
         #[arg(long, env = "SLIM_ENDPOINT")]
         slim_endpoint: Option<String>,
 
+        /// SLIM node to advertise in the card and the announced descriptor,
+        /// when callers reach this agent at a different address from the one
+        /// it attaches to (a published container port, an ingress hostname).
+        /// Must carry a port. Defaults to `--slim-endpoint` and never changes
+        /// it: the listener still attaches where that says.
+        #[arg(long, value_name = "ADDR", value_parser = parse_slim_advertise)]
+        slim_advertise: Option<String>,
+
         /// Start an official A2A unicast listener (`host:port`). Loopback may
         /// be plaintext HTTP; any other bind requires A2A_TLS_CERT / A2A_TLS_KEY
         /// (TLS 1.3). Does not use SLIM_TLS_*. One binding per listen.
@@ -412,6 +420,44 @@ fn parse_http_url(raw: &str) -> Result<String, String> {
     Ok(normalized)
 }
 
+/// `--slim-advertise`: a SLIM node, scheme optional, carrying a port.
+/// `slim_node` passes the authority through as it was given and dir-runtime
+/// discards a `slim://` locator that names no port, so one without a port
+/// would write a plausible-looking card that promotes to nothing.
+fn parse_slim_advertise(raw: &str) -> Result<String, String> {
+    let authority = raw
+        .split_once("://")
+        .map_or(raw, |(_, rest)| rest)
+        .trim_end_matches('/');
+    // `[::1]:47357` carries colons inside the brackets too.
+    let port = match authority.rsplit_once(']') {
+        Some((_, after)) => after.strip_prefix(':'),
+        None => authority.rsplit_once(':').map(|(_, port)| port),
+    };
+    match port {
+        Some(port) if port.parse::<u16>().is_ok_and(|port| port != 0) => Ok(raw.to_string()),
+        Some(_) => Err("must name a port between 1 and 65535".to_string()),
+        None => Err(
+            "must name a port: dir-runtime discards a slim:// locator without one".to_string(),
+        ),
+    }
+}
+
+/// `--slim-advertise` renames the node others dial for a SLIM listener, so it
+/// says nothing without one.
+fn slim_advertisable(
+    slim_endpoint: Option<&str>,
+    slim_advertise: Option<&str>,
+) -> anyhow::Result<()> {
+    if slim_endpoint.is_none() && slim_advertise.is_some() {
+        anyhow::bail!(
+            "--slim-advertise needs --slim-endpoint: it is the node callers reach a SLIM \
+             listener at"
+        );
+    }
+    Ok(())
+}
+
 /// An OASF validator: https, or http on loopback, since a plain-http answer
 /// from elsewhere could come from anyone on the path.
 fn parse_validator_url(raw: &str) -> Result<String, String> {
@@ -482,6 +528,7 @@ fn main() {
             dir_server,
             gh_token,
             slim_endpoint,
+            slim_advertise,
             a2a_listen,
             a2a_binding,
             admission_policy,
@@ -552,6 +599,7 @@ fn main() {
                 Some(name) => commands::register::validate_agent_name(name),
                 None => Ok(()),
             })
+            .and_then(|()| slim_advertisable(slim_endpoint.as_deref(), slim_advertise.as_deref()))
             .and_then(|()| {
                 advertisable(
                     a2a_listen.as_deref(),
@@ -610,6 +658,7 @@ fn main() {
                     &args,
                     commands::register::ListenerOptions {
                         slim_endpoint: slim_endpoint.as_deref(),
+                        slim_advertise: slim_advertise.as_deref(),
                         a2a_listen: a2a_listen.as_deref(),
                         a2a_binding,
                         admission_policy: admission_policy.as_deref(),
@@ -873,6 +922,41 @@ mod tests {
         assert!(advertisable(Some("127.0.0.1:0"), None, announce).is_err());
         assert!(advertisable(Some("127.0.0.1:0"), url, announce).is_ok());
         assert!(advertisable(Some("127.0.0.1:0"), None, None).is_ok());
+    }
+
+    #[test]
+    fn slim_advertise_needs_a_listener_to_rename() {
+        let node = Some("slim.example.org:443");
+        assert!(slim_advertisable(None, node).is_err());
+        assert!(slim_advertisable(Some("127.0.0.1:47660"), node).is_ok());
+        assert!(slim_advertisable(Some("127.0.0.1:47660"), None).is_ok());
+        assert!(slim_advertisable(None, None).is_ok());
+    }
+
+    /// dir-runtime discards a `slim://` locator with no port, so an advertised
+    /// node without one would publish a card that promotes to nothing.
+    #[test]
+    fn slim_advertise_requires_a_port_and_keeps_the_endpoint_as_given() {
+        for ok in [
+            "slim.example.org:443",
+            "https://slim.example.org:443",
+            "https://slim.example.org:443/",
+            "[::1]:47357",
+            "127.0.0.1:47660",
+        ] {
+            assert_eq!(parse_slim_advertise(ok).as_deref(), Ok(ok), "{ok}");
+        }
+        for bad in [
+            "slim.example.org",
+            "https://slim.example.org",
+            "slim.example.org:",
+            "slim.example.org:https",
+            "slim.example.org:0",
+            "[::1]",
+            "",
+        ] {
+            assert!(parse_slim_advertise(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

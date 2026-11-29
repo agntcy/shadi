@@ -1004,6 +1004,41 @@ mod tests {
         assert_eq!(expand_home("/abs", None).unwrap(), PathBuf::from("/abs"));
     }
 
+    /// A descriptor says where to reach this agent twice, and dir-runtime
+    /// promotes both. Given the advertised node they name it alike, so a
+    /// caller resolving the workload cannot pick up the node the agent
+    /// attaches to by the other route.
+    #[test]
+    fn the_descriptors_locator_and_annotation_name_one_node() {
+        let advertised = "https://slim.example.org:443";
+        let locators = listener_locators(
+            "codex",
+            Some("did:key:zKey"),
+            Some(advertised),
+            None,
+            A2ABinding::Grpc,
+            |u| u.into(),
+        );
+        let d = descriptor(
+            "codex",
+            99,
+            &locators,
+            &Annotations {
+                agent_did: Some("did:key:zKey"),
+                slim_endpoint: Some(advertised),
+                a2a_binding: None,
+                source_record: None,
+            },
+        );
+        assert_eq!(
+            d["locators"][0]["url"],
+            json!("slim://slim.example.org:443/agntcy/shadi/zKey-a2a")
+        );
+        assert_eq!(d["annotations"][SLIM_ENDPOINT_ANNOTATION], json!(advertised));
+        let d = d.to_string();
+        assert!(!d.contains("127.0.0.1"), "{d}");
+    }
+
     #[test]
     fn a_slim_locator_names_the_node_without_its_scheme() {
         for endpoint in ["node:47357", "http://node:47357", "https://node:47357/"] {
