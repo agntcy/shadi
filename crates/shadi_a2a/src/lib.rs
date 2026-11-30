@@ -13,7 +13,9 @@ pub use channel::{
     A2A_DST_DID_METADATA_KEY, A2A_RETRY_AFTER_METADATA_KEY, A2A_SRC_DID_METADATA_KEY,
 };
 pub use locator::{A2ABinding, A2ALocator};
-pub use trace_context::set_remote_parent;
+pub use trace_context::{
+    set_fallback_parent, set_remote_parent, trace_context_env, trace_parent_from_env, TRACE_ENV_VARS,
+};
 pub use a2a_slimrpc::{
     SLIM_PEER_SUBJECT_METADATA_KEY, SLIM_SRC_METADATA_KEY, SlimRpcHandler, register_collaborate,
 };

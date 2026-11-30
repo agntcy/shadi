@@ -43,7 +43,7 @@ pub fn run(
     owner_did: Option<&str>,
 ) -> anyhow::Result<()> {
     let config = owner_config(owner, agent_id, endpoint, owner_did)?;
-    let adapter = super::egress::live_adapter(config);
+    let adapter = super::egress::caller_adapter(config);
 
     let task_id = uuid::Uuid::new_v4().to_string();
     let task = TaskEnvelope {

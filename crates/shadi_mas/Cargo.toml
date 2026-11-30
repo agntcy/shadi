@@ -15,6 +15,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 a2a = { package = "a2a-lf", version = "0.4.3" }
 a2a-client = { package = "a2a-client-lf", version = "0.3.0" }
+opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
 agent_secrets = { package = "agntcy-shadi-agent-secrets", version = "0.4.2", path = "../agent_secrets" }
 shadi_identity = { package = "agntcy-shadi-identity", version = "0.4.0", path = "../shadi_identity" }
 agent_transport_slim = { package = "agntcy-shadi-agent-transport-slim", version = "0.5.0", path = "../agent_transport_slim" }
@@ -29,5 +30,7 @@ tracing = "0.1"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "testing"] }
 tempfile = "3"
+tracing-opentelemetry = "0.34"
 tracing-subscriber = "0.3"

@@ -80,7 +80,7 @@ pub fn run(
         peer_did: Some(peer.did.clone()),
     };
     let context_id = delegate_context_id(context_id, &peer.did, |key| std::env::var(key).ok());
-    let adapter = super::egress::live_adapter(config).with_context_id(context_id);
+    let adapter = super::egress::caller_adapter(config).with_context_id(context_id);
 
     let task_id = uuid::Uuid::new_v4().to_string();
     let via = match locator.as_ref() {

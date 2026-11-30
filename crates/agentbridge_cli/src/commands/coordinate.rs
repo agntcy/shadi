@@ -1227,7 +1227,7 @@ fn build_agents_with(
             };
             let slim_adapter = Arc::new(SlimToolAdapter {
                 agent_id: agent_id.clone(),
-                inner: super::egress::live_adapter(config),
+                inner: super::egress::caller_adapter(config),
                 dispatch_count: Mutex::new(0),
             });
             (agent_id, slim_adapter as Arc<dyn ToolAdapter>)

@@ -50,6 +50,19 @@ pub trait CliAdapter: Send + Sync {
         self.execute_prompt(prompt)
     }
 
+    /// Same as [`CliAdapter::execute_prompt_in`], run as a child of the trace
+    /// that `trace_env` names (`TRACEPARENT`, `TRACESTATE`; see
+    /// `shadi_a2a::trace_context_env`). The default implementation ignores
+    /// `trace_env` and delegates to [`CliAdapter::execute_prompt_in`].
+    fn execute_prompt_in_traced(
+        &self,
+        conversation: &str,
+        prompt: &str,
+        _trace_env: &[(String, String)],
+    ) -> Result<String, CliAdapterError> {
+        self.execute_prompt_in(conversation, prompt)
+    }
+
     /// Best-effort: terminate whatever child process this adapter's most
     /// recent `execute_prompt` call spawned, if it's still running. Called
     /// during listener shutdown so an in-flight message doesn't leave an
