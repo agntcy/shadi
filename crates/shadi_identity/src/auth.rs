@@ -1073,7 +1073,7 @@ mod tests {
     #[test]
     fn parse_slim_admission_rejects_anything_else_naming_the_variable() {
         for raw in [
-            "opne",
+            "open-mode",
             "closed",
             "true",
             "1",
@@ -1177,7 +1177,7 @@ mod tests {
         env::remove_var("SLIM_MEMBER_DIDS");
         assert_eq!(slim_admission_from_env().unwrap(), SlimAdmission::Open);
 
-        env::set_var("SHADI_SLIM_ADMISSION", "opne");
+        env::set_var("SHADI_SLIM_ADMISSION", "open-mode");
         let msg = config_msg(slim_admission_from_env());
         assert!(msg.contains("SHADI_SLIM_ADMISSION"), "{msg}");
 
@@ -1240,7 +1240,7 @@ mod tests {
         }
 
         // A bad value surfaces the same way, even with a valid allow-list.
-        env::set_var("SHADI_SLIM_ADMISSION", "opne");
+        env::set_var("SHADI_SLIM_ADMISSION", "open-mode");
         for r in [
             did_auth_from_env("avatar").expect("did mode"),
             require_did_auth_from_env("avatar"),
@@ -1276,7 +1276,7 @@ mod tests {
         }
 
         // Outside DID mode the admission switch is not consulted.
-        env::set_var("SHADI_SLIM_ADMISSION", "opne");
+        env::set_var("SHADI_SLIM_ADMISSION", "open-mode");
         env::set_var("SHADI_SLIM_AUTH", "shared-secret");
         assert!(did_auth_from_env("avatar").is_none());
 

@@ -252,6 +252,17 @@ One tool commissions a specific subtask to another and retrieves the artifact.
 agentbridge delegate --to codex "write unit tests for src/parser.rs"
 ```
 
+For follow-ups, pass the same `--context-id` on each call to the same listener.
+If omitted, AgentBridge derives a peer-specific context ID from the first nonblank
+`IOC_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, or `CODEX_SESSION_ID`
+without sending that value to the peer. Use `--context-id=` to start an independent
+task even when one of those variables is set. The listener resumes its own
+harness session; it does not import the caller's transcript.
+
+For resumable Codex delegation, register a `codex-isolated` listener. It stores
+transcripts under its own Codex home. The plain `codex` profile runs with
+`--ephemeral` and does not resume delegated sessions.
+
 Implemented via `LiveA2ATaskAdapter::dispatch()` from `shadi_mas`. The result
 is an A2A artifact containing the generated code.
 

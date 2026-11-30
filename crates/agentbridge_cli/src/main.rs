@@ -287,6 +287,14 @@ enum Cmd {
         /// host (agents announced with `register --dir-announce`).
         #[arg(long, value_name = "ADDR", default_value = "localhost:8888")]
         runtime: String,
+
+        /// A2A context to send the task in. Tasks from you in the same
+        /// context can continue one harness session on the peer. When omitted,
+        /// derive a peer-specific ID from the first nonblank `IOC_SESSION_ID`,
+        /// `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, or `CODEX_SESSION_ID`.
+        /// Pass an empty value to start an independent task.
+        #[arg(long)]
+        context_id: Option<String>,
     },
 
     /// Ask a channel's owner over A2A to let someone into the channel.
@@ -713,6 +721,7 @@ fn main() {
             a2a_url,
             a2a_binding,
             runtime,
+            context_id,
         } => commands::delegate::run(
             &prompt,
             &to,
@@ -721,6 +730,7 @@ fn main() {
             a2a_url.as_deref(),
             a2a_binding,
             &runtime,
+            context_id.as_deref(),
         ),
         Cmd::RequestInvite {
             owner,
