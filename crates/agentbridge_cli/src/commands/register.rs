@@ -3423,22 +3423,23 @@ test push ... FAILED
         assert_eq!(err.code, error_code::TASK_NOT_FOUND, "{err}");
     }
 
+    fn push_request() -> SendMessageRequest {
+        let mut request = sample_request("plain task");
+        request.configuration = Some(
+            serde_json::from_value(serde_json::json!({
+                "taskPushNotificationConfig": { "url": "https://example.invalid/hook" }
+            }))
+            .unwrap(),
+        );
+        request
+    }
+
     /// agntcy/shadi#629: a push config failed only after the task was stored,
     /// and the orphaned `Submitted` task was never evicted.
     #[tokio::test]
     async fn a_push_config_is_refused_before_a_task_is_stored() {
         let handler = silent_handler();
         let params = A2AServiceParams::default();
-        let push_request = || {
-            let mut request = sample_request("plain task");
-            request.configuration = Some(
-                serde_json::from_value(serde_json::json!({
-                    "taskPushNotificationConfig": { "url": "https://example.invalid/hook" }
-                }))
-                .unwrap(),
-            );
-            request
-        };
         let err = handler
             .send_message(&params, push_request())
             .await
@@ -3469,6 +3470,24 @@ test push ... FAILED
             .await
             .expect("list the store");
         assert!(stored.tasks.is_empty(), "{:?}", stored.tasks);
+    }
+
+    /// The #629 lockout: more push requests than the store holds, then a plain
+    /// message, which must still get a task.
+    #[tokio::test]
+    async fn push_requests_cannot_fill_the_task_store() {
+        let handler = silent_handler();
+        let params = A2AServiceParams::default();
+        for _ in 0..=DEFAULT_TASK_CAPACITY.get() {
+            handler
+                .send_message(&params, push_request())
+                .await
+                .expect_err("a push config is refused");
+        }
+        handler
+            .send_message(&params, sample_request("plain task"))
+            .await
+            .expect("a plain message still gets a task");
     }
 
     #[tokio::test]

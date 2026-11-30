@@ -1248,26 +1248,31 @@ mod tests {
         assert_eq!(card.supported_interfaces[0].url, "slimrpc://agntcy/shadi/secops-a");
     }
 
+    fn push_request() -> SendMessageRequest {
+        let mut request = send_request("hello handler");
+        request.configuration = Some(
+            serde_json::from_value(serde_json::json!({
+                "taskPushNotificationConfig": { "url": "https://example.invalid/hook" }
+            }))
+            .unwrap(),
+        );
+        request
+    }
+
+    fn secops_handler() -> SlimA2AHandler {
+        SlimA2AHandler::new(
+            "agntcy/shadi/secops-a".to_string(),
+            "slimrpc://agntcy/shadi/secops-a".to_string(),
+            Arc::new(Notify::new()),
+        )
+    }
+
     /// agntcy/shadi#629: a push config failed only after the task was stored,
     /// and the orphaned `Submitted` task was never evicted.
     #[tokio::test]
     async fn slim_a2a_handler_refuses_a_push_config_before_storing_a_task() {
-        let handler = SlimA2AHandler::new(
-            "agntcy/shadi/secops-a".to_string(),
-            "slimrpc://agntcy/shadi/secops-a".to_string(),
-            Arc::new(Notify::new()),
-        );
+        let handler = secops_handler();
         let params: A2AServiceParams = HashMap::new();
-        let push_request = || {
-            let mut request = send_request("hello handler");
-            request.configuration = Some(
-                serde_json::from_value(serde_json::json!({
-                    "taskPushNotificationConfig": { "url": "https://example.invalid/hook" }
-                }))
-                .unwrap(),
-            );
-            request
-        };
         let err = handler
             .send_message(&params, push_request())
             .await
@@ -1297,6 +1302,24 @@ mod tests {
             .await
             .expect("list tasks");
         assert!(stored.tasks.is_empty(), "{:?}", stored.tasks);
+    }
+
+    /// The #629 lockout: more push requests than the store holds, then a plain
+    /// message, which must still get a task.
+    #[tokio::test]
+    async fn slim_a2a_handler_push_requests_cannot_fill_the_task_store() {
+        let handler = secops_handler();
+        let params: A2AServiceParams = HashMap::new();
+        for _ in 0..=DEFAULT_TASK_CAPACITY.get() {
+            handler
+                .send_message(&params, push_request())
+                .await
+                .expect_err("a push config is refused");
+        }
+        handler
+            .send_message(&params, send_request("hello handler"))
+            .await
+            .expect("a plain message still gets a task");
     }
 
     #[test]
