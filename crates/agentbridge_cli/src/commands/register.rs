@@ -9,8 +9,7 @@ use a2a::*;
 use a2a_grpc::GrpcHandler;
 use a2a_pb::proto::a2a_service_server::A2aServiceServer;
 use a2a_server::{
-    AgentExecutor, DefaultRequestHandler, InMemoryTaskStore, RequestHandler,
-    ServiceParams as A2AServiceParams,
+    AgentExecutor, DefaultRequestHandler, RequestHandler, ServiceParams as A2AServiceParams,
 };
 use agent_secrets::{AgentVerifier, RequestContext, SessionContext};
 use agent_transport_slim::client_access::ClientAccess;
@@ -18,6 +17,9 @@ use agentbridge::{
     adapters::{
         generic_stdio::GenericStdioAdapter,
         profile::{bundled_profile_ids, load_profile, ProfileAdapter},
+    },
+    bounded_task_store::{
+        BoundedTaskStore, DEFAULT_PARKED_TTL, DEFAULT_TASK_CAPACITY, PARKED_OWNER_METADATA_KEY,
     },
     dir_registry::DirError,
     local_registry::{LocalAdapterRecord, LocalAdapterRegistry},
@@ -29,6 +31,8 @@ use futures::StreamExt;
 use shadi_a2a::{A2ABinding, SlimRpcHandler};
 
 use super::egress;
+use super::names;
+use sha2::{Digest, Sha256};
 use shadi_mas::{
     experiments::LiveA2ATaskAdapterConfig, Epoch, PatternKind, TaskAdapter, TaskEnvelope,
 };
@@ -46,25 +50,52 @@ pub struct DirPublishOptions<'a> {
     pub gh_token: Option<&'a str>,
 }
 
+/// Where the adapter listens and who it admits.
+#[derive(Clone, Copy)]
+pub struct ListenerOptions<'a> {
+    pub slim_endpoint: Option<&'a str>,
+    /// The SLIM node to tell others to reach this agent at, when that is not
+    /// where it attaches itself: a container's published port, an ingress
+    /// hostname. `None` means they coincide, as they do on one host.
+    pub slim_advertise: Option<&'a str>,
+    pub a2a_listen: Option<&'a str>,
+    pub a2a_binding: A2ABinding,
+    pub admission_policy: Option<&'a Path>,
+    pub verbose: bool,
+}
+
+impl<'a> ListenerOptions<'a> {
+    /// The SLIM node a card, locator or descriptor should name. The dialled
+    /// endpoint stands in for it, since one host reads both the same way, and
+    /// there is nothing to advertise without a listener to reach.
+    fn advertised_slim(&self) -> Option<&'a str> {
+        self.slim_endpoint
+            .map(|endpoint| self.slim_advertise.unwrap_or(endpoint))
+    }
+}
+
 /// Start a registered adapter server for a named tool.
 ///
 /// When `slim_endpoint` is provided the adapter is also exposed as an A2A
-/// service over SLIMRPC, reachable at `agntcy/shadi/<tool>-a2a`. When
+/// service over SLIMRPC, reachable at `agntcy/shadi/<name>-a2a`. When
 /// `a2a_listen` is provided it is exposed on an official A2A unicast binding
 /// (`grpc`, `jsonrpc`, or `http+json`) at that `host:port`. When `dir_publish`
 /// is provided, the adapter's real `AgentCard` is published to the Agent
 /// Directory before the adapter starts serving.
 pub fn run(
     tool: &str,
+    name: &AgentName,
     command: Option<&str>,
     args: &[String],
-    slim_endpoint: Option<&str>,
-    a2a_listen: Option<&str>,
-    a2a_binding: A2ABinding,
+    listeners: ListenerOptions,
     dir_publish: Option<DirPublishOptions>,
-    admission_policy: Option<&Path>,
-    verbose: bool,
 ) -> anyhow::Result<()> {
+    let ListenerOptions {
+        slim_endpoint,
+        a2a_listen,
+        admission_policy,
+        ..
+    } = listeners;
     // The gate is built per listener, so with none it would be silently ignored.
     if admission_policy.is_some() && slim_endpoint.is_none() && a2a_listen.is_none() {
         anyhow::bail!("--admission-policy needs --slim-endpoint or --a2a-listen");
@@ -82,27 +113,19 @@ pub fn run(
                 );
             }
             let work_dir = work_dir(command);
-            let id = profile.id.clone();
-            let adapter = ProfileAdapter::new(profile, work_dir.clone());
+            let adapter =
+                ProfileAdapter::new(profile, work_dir.clone()).with_agent_id(name.id.clone());
             let adapter = Arc::new(match super::record::config_root() {
                 Some(root) => adapter.with_config_root(root),
                 None => adapter,
             });
             println!(
-                "Registered {id} adapter from profile (agent id: {}, dir: {})",
+                "Registered {tool} adapter from profile (agent id: {}, {}; dir: {})",
                 adapter.agent_id().0,
+                name.source.describe(),
                 work_dir.display()
             );
-            return serve_registered(
-                &id,
-                adapter,
-                slim_endpoint,
-                a2a_listen,
-                a2a_binding,
-                dir_publish,
-                admission_policy,
-                verbose,
-            );
+            return serve_registered(&name.id, adapter, listeners, dir_publish);
         }
     }
 
@@ -112,31 +135,23 @@ pub fn run(
                 anyhow::anyhow!("--command is required for tool type 'generic-stdio'")
             })?;
             let args_ref: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-            let adapter = Arc::new(GenericStdioAdapter::spawn(tool, command, &args_ref)?);
+            let agent_id = name.id.as_str();
+            let adapter = Arc::new(GenericStdioAdapter::spawn(agent_id, command, &args_ref)?);
             println!(
-                "Registered adapter '{}' (agent id: {})",
-                tool,
-                adapter.agent_id().0
+                "Registered {tool} adapter (agent id: {}, {})",
+                adapter.agent_id().0,
+                name.source.describe()
             );
             if slim_endpoint.is_some() || a2a_listen.is_some() {
-                start_listeners(
-                    tool,
-                    adapter,
-                    slim_endpoint,
-                    a2a_listen,
-                    a2a_binding,
-                    dir_publish,
-                    admission_policy,
-                    verbose,
-                )?;
+                start_listeners(agent_id, adapter, listeners, dir_publish)?;
             } else {
                 if let Some(opts) = dir_publish.as_ref() {
                     publish_card_to_dir(
-                        tool,
+                        agent_id,
                         None,
                         None,
                         A2ABinding::Grpc,
-                        best_effort_did(tool).as_deref(),
+                        best_effort_did(agent_id).as_deref(),
                         opts,
                     )?;
                 }
@@ -155,6 +170,153 @@ pub fn run(
     Ok(())
 }
 
+/// Longest agent name: a local listener lease (`<name>-<pid>.json`) and
+/// runtime discovery refuse longer ones.
+const MAX_AGENT_NAME: usize = 64;
+
+/// Where the agent's name came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameSource {
+    /// `--name`.
+    Flag,
+    /// The `--record`'s name, followed by the profile id.
+    Record,
+    /// The profile id (`--tool`).
+    Profile,
+}
+
+impl NameSource {
+    fn describe(self) -> &'static str {
+        match self {
+            NameSource::Flag => "from --name",
+            NameSource::Record => "from the --record's name and the profile",
+            NameSource::Profile => "from the profile",
+        }
+    }
+}
+
+/// The id the agent runs as: its card's and descriptor's `name`, its SLIM
+/// name `agntcy/shadi/<id>-a2a`, its DID (derived from the human seed and the
+/// id), and its local listener lease.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentName {
+    pub id: String,
+    pub source: NameSource,
+}
+
+/// What makes `name` unusable as an agent id, if anything. It becomes a SLIM
+/// name component and a file name, so it holds only ASCII letters, digits,
+/// `-` and `_`. The characters are checked first: they're what a user has to
+/// change, and once they're ASCII the byte length is the character count.
+fn name_problem(name: &str) -> Option<String> {
+    if name.is_empty() {
+        Some("it is empty".to_string())
+    } else if let Some(c) = name.chars().find(|c| !names::slim_char(*c)) {
+        Some(format!(
+            "it contains {c:?}; a SLIM name component holds only ASCII letters, digits, '-' and '_'"
+        ))
+    } else if name.starts_with('-') {
+        Some("it may not start with '-'".to_string())
+    } else if name.len() > MAX_AGENT_NAME {
+        Some(format!("it is longer than {MAX_AGENT_NAME} characters"))
+    } else {
+        None
+    }
+}
+
+/// Check a `--name`.
+pub fn validate_agent_name(name: &str) -> anyhow::Result<()> {
+    match name_problem(name) {
+        Some(why) => anyhow::bail!("invalid --name '{name}': {why}"),
+        None => Ok(()),
+    }
+}
+
+/// Hex characters of the digest of the full record name that replace the
+/// part of it that doesn't fit, so two long names that share a prefix still
+/// get different ids. A name that had characters replaced gains one too.
+const DIGEST_LEN: usize = 8;
+
+/// Name the agent: `--name`, else `<record name>-<profile id>` with `--record`
+/// (the profile keeps one record on two harnesses apart), else the profile id.
+/// Every name is checked, whatever it came from, so one `delegate --to` can't
+/// reach is refused here, not after the listener starts.
+pub fn agent_name(
+    name: Option<&str>,
+    record_name: Option<&str>,
+    profile_id: &str,
+) -> anyhow::Result<AgentName> {
+    if let Some(name) = name {
+        validate_agent_name(name)?;
+        return Ok(AgentName {
+            id: name.to_string(),
+            source: NameSource::Flag,
+        });
+    }
+    let named = derived_name(record_name, profile_id);
+    if let Some(why) = name_problem(&named.id) {
+        anyhow::bail!(
+            "agent name '{}' ({}) can't be used: {why}; pass --name <NAME>",
+            named.id,
+            named.source.describe()
+        );
+    }
+    Ok(named)
+}
+
+fn derived_name(record_name: Option<&str>, profile_id: &str) -> AgentName {
+    let profile = AgentName {
+        id: profile_id.to_string(),
+        source: NameSource::Profile,
+    };
+    let Some(record_name) = record_name else {
+        return profile;
+    };
+    // `org/skill` → `org-skill-<digest>`: the characters SLIM can hold stay
+    // as they are, each run of others becomes one `-`, and only a leading
+    // `-` goes, which a name may not start with. A name that changed gains a
+    // digest of the original, so `org/skill` and `org-skill` stay apart.
+    let full = names::replace_runs(record_name, names::slim_char);
+    let full = full.trim_start_matches('-');
+    if full.is_empty() {
+        return profile;
+    }
+    let room = MAX_AGENT_NAME.saturating_sub(profile_id.len() + 1);
+    let digest = || {
+        let digest = Sha256::digest(record_name.as_bytes());
+        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        hex[..DIGEST_LEN].to_string()
+    };
+    let changed = full != record_name;
+    let prefix = if !changed && full.len() <= room {
+        full.to_string()
+    } else if room > DIGEST_LEN + 1 {
+        // `full` is ASCII, so any byte index is a character boundary.
+        let keep = full.len().min(room - DIGEST_LEN - 1);
+        format!("{}-{}", &full[..keep], digest())
+    } else if room >= DIGEST_LEN {
+        digest()
+    } else {
+        // The profile id leaves no room for the whole digest. The name keeps
+        // it anyway, so it is always too long and the length check refuses
+        // it, rather than pass a short replaced name another record shares.
+        format!("{full}-{}", digest())
+    };
+    AgentName {
+        id: format!("{prefix}-{profile_id}"),
+        source: NameSource::Record,
+    }
+}
+
+/// The id `--tool`'s profile names itself by (its `id`, which a profile in
+/// `AGENTBRIDGE_PROFILES_DIR` may set apart from its file name); `--tool`
+/// itself for `generic-stdio` or a tool without a profile.
+pub fn profile_id(tool: &str) -> anyhow::Result<String> {
+    Ok(load_profile(tool)
+        .map_err(|e| anyhow::anyhow!("{e}"))?
+        .map_or_else(|| tool.to_string(), |profile| profile.id))
+}
+
 /// The harness's working directory: `--command`, or the current directory.
 pub fn work_dir(command: Option<&str>) -> PathBuf {
     command
@@ -165,13 +327,15 @@ pub fn work_dir(command: Option<&str>) -> PathBuf {
 fn serve_registered(
     tool: &str,
     adapter: Arc<dyn CliAdapter>,
-    slim_endpoint: Option<&str>,
-    a2a_listen: Option<&str>,
-    a2a_binding: A2ABinding,
+    listeners: ListenerOptions,
     dir_publish: Option<DirPublishOptions>,
-    admission_policy: Option<&Path>,
-    verbose: bool,
 ) -> anyhow::Result<()> {
+    let ListenerOptions {
+        slim_endpoint,
+        a2a_listen,
+        a2a_binding,
+        ..
+    } = listeners;
     if slim_endpoint.is_none() && a2a_listen.is_none() {
         if let Some(opts) = dir_publish.as_ref() {
             publish_card_to_dir(
@@ -186,28 +350,26 @@ fn serve_registered(
         println!("Adapter ready. Use 'agentbridge handoff' or 'agentbridge coordinate'.");
         return Ok(());
     }
-    start_listeners(
-        tool,
-        adapter,
-        slim_endpoint,
-        a2a_listen,
-        a2a_binding,
-        dir_publish,
-        admission_policy,
-        verbose,
-    )
+    start_listeners(tool, adapter, listeners, dir_publish)
 }
 
 fn start_listeners(
     tool: &str,
     adapter: Arc<dyn CliAdapter>,
-    slim_endpoint: Option<&str>,
-    a2a_listen: Option<&str>,
-    a2a_binding: A2ABinding,
+    listeners: ListenerOptions,
     dir_publish: Option<DirPublishOptions>,
-    admission_policy: Option<&Path>,
-    verbose: bool,
 ) -> anyhow::Result<()> {
+    let ListenerOptions {
+        slim_endpoint,
+        a2a_listen,
+        a2a_binding,
+        admission_policy,
+        verbose,
+        ..
+    } = listeners;
+    // Everything a reader elsewhere is told to dial, as against `slim_endpoint`
+    // below, which is only how this process reaches its own node.
+    let advertised = listeners.advertised_slim();
     // Don't announce an instance that can't start: the A2A address must be
     // free. Unannounced, SLIM still serves when a second listener fails.
     if let Some(listen) = a2a_listen.filter(|_| super::announce::enabled()) {
@@ -220,28 +382,32 @@ fn start_listeners(
     // or a listener failing to start): the guard lives until this function ends.
     let serves_card = a2a_listen.is_some()
         && matches!(a2a_binding, A2ABinding::Jsonrpc | A2ABinding::HttpJson);
+    let did = best_effort_did(tool);
     let locators = super::announce::listener_locators(
         tool,
-        slim_endpoint,
+        did.as_deref(),
+        advertised,
         a2a_listen,
         a2a_binding,
         card_interface_url,
     );
-    let (card_tool, card_slim, card_listen) = (
+    let (card_tool, card_did, card_slim, card_listen) = (
         tool.to_string(),
-        slim_endpoint.map(str::to_string),
+        did.clone(),
+        advertised.map(str::to_string),
         a2a_listen.map(str::to_string),
     );
     let announcement = super::announce::start(
         tool,
-        best_effort_did(tool).as_deref(),
-        slim_endpoint,
+        did.as_deref(),
+        advertised,
         a2a_listen.map(|_| a2a_binding),
         locators,
         serves_card,
         move || {
             build_agent_card(
                 &card_tool,
+                card_did.as_deref(),
                 card_slim.as_deref(),
                 card_listen.as_deref(),
                 a2a_binding,
@@ -258,7 +424,7 @@ fn start_listeners(
             let http_adapter = Arc::clone(&adapter);
             let http_tool = tool.to_string();
             let http_listen = listen.to_string();
-            let http_slim = slim_endpoint.map(str::to_string);
+            let http_slim = advertised.map(str::to_string);
             let announced = announcement.as_ref().map(|a| a.written());
             let http_policy = admission_policy.map(Path::to_path_buf);
             std::thread::spawn(move || {
@@ -314,11 +480,17 @@ fn start_listeners(
         }
     }
     if let Some(endpoint) = slim_endpoint {
-        println!("Starting SLIM A2A listener on {endpoint} as agntcy/shadi/{tool}-a2a ...");
+        println!(
+            "Starting SLIM A2A listener on {endpoint} as {} ...",
+            agentbridge::member_source::peer_slim_name(tool, did.as_deref())
+        );
         run_slim_listener(
             tool,
             adapter,
-            endpoint,
+            SlimNode {
+                dial: endpoint,
+                advertised: advertised.unwrap_or(endpoint),
+            },
             a2a_listen,
             a2a_binding,
             dir_publish.as_ref(),
@@ -348,6 +520,8 @@ struct AgentBridgeExecutor {
     verbose: bool,
     egress: Arc<dyn AgentVerifier>,
     gate: Option<Arc<CredentialGate>>,
+    /// Bind each admitted message to the verified peer of its SLIM session.
+    session_bound: bool,
 }
 
 /// What a credential-gated listener needs, built once at startup.
@@ -382,19 +556,61 @@ fn credential_gate(
         // nothing else — anyone can mint one for free. Refuse to start
         // rather than let that pass for an unconfigured listener.
         if allowed_human_dids().is_empty() {
-            return Err(
-                "refusing to start: no --admission-policy and SHADI_MEMBER_HUMAN_DIDS is unset \
-                 — this listener would admit any caller with no credential and no human binding. \
-                 Set --admission-policy, or set SHADI_MEMBER_HUMAN_DIDS to the human DIDs this \
-                 listener admits."
-                    .to_string(),
-            );
+            return Err(no_message_gate_refusal());
         }
         return Ok(None);
     };
     CredentialGate::load(path, listener_did)
         .map(Arc::new)
         .map(Some)
+}
+
+/// Whose SLIM session a message arrived on, as far as admission cares.
+///
+/// A DID proof only says who signed the payload, not who sent it, so on a
+/// session-bound listener the signer must also be the verified peer of the
+/// session the message came in on; otherwise a member could relay another
+/// agent's proof.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SessionPeer {
+    /// The listener is not session-bound (HTTP, JSON-RPC, gRPC, or SLIM
+    /// without open admission): there is no session peer to compare against.
+    NotBound,
+    /// Session-bound, but the request carried no verified peer subject.
+    PeerUnknown,
+    /// Session-bound, with the peer subject the transport verified.
+    Peer(String),
+}
+
+impl SessionPeer {
+    /// The mode for one request. A listener that is not session-bound never
+    /// looks at the params, so a caller cannot spoof the key where the
+    /// transport does not set it.
+    fn from_service_params(session_bound: bool, params: &A2AServiceParams) -> Self {
+        if !session_bound {
+            return Self::NotBound;
+        }
+        params
+            .get(shadi_a2a::SLIM_PEER_SUBJECT_METADATA_KEY)
+            .and_then(|values| values.first())
+            .filter(|subject| !subject.is_empty())
+            .map_or(Self::PeerUnknown, |subject| Self::Peer(subject.clone()))
+    }
+}
+
+/// Why a message proven by `did` may not run on the SLIM session of
+/// `session_peer`, or `None` when it may.
+fn relayed_reason(session_peer: &SessionPeer, did: &str) -> Option<String> {
+    match session_peer {
+        SessionPeer::NotBound => None,
+        SessionPeer::PeerUnknown => Some(format!(
+            "message proven by {did} arrived over a SLIM session with no verified peer"
+        )),
+        SessionPeer::Peer(peer) if peer == did => None,
+        SessionPeer::Peer(peer) => Some(format!(
+            "message proven by {did} arrived over the SLIM session of {peer}"
+        )),
+    }
 }
 
 fn preview(s: &str, max: usize) -> String {
@@ -526,9 +742,33 @@ fn next_peer_to_forward(self_id: &str, prompt: &str, reply: &str) -> Option<Stri
 struct HandoffTarget {
     peer_agent_id: String,
     peer_did: Option<String>,
+    /// Where to send over SLIM: the name the lease gives, else the DID's.
+    slim_name: String,
     a2a_url: Option<String>,
     a2a_binding: Option<A2ABinding>,
     slim_endpoint: Option<String>,
+}
+
+impl HandoffTarget {
+    /// Whether the send goes over SLIM, as opposed to a unicast A2A locator.
+    /// Same rule as the transport's: no locator, or a SLIM-binding one.
+    fn dials_slim(&self) -> bool {
+        self.a2a_url.is_none() || !self.a2a_binding.unwrap_or(A2ABinding::Grpc).is_unicast()
+    }
+}
+
+/// Refuse a `NEXT` hop over SLIM to a peer whose DID is unknown, under open
+/// admission, where the DID is the only thing there is to pin. `peer_did` is
+/// `None` for a lease with an empty DID and for the `--slim-endpoint` fallback.
+/// A unicast hop dials no SLIM, so it is unaffected.
+fn require_handoff_peer_did(target: &HandoffTarget, to: &str) -> Result<(), String> {
+    if !target.dials_slim() {
+        return Ok(());
+    }
+    shadi_mas::experiments::require_peer_did_when_open(
+        target.peer_did.as_deref(),
+        &format!("NEXT handoff to {to}"),
+    )
 }
 
 /// Resolve a `NEXT` peer from on-host leases. Prefer the unicast locator when
@@ -540,6 +780,7 @@ fn resolve_handoff_target(
 ) -> Result<HandoffTarget, String> {
     match registry.resolve_live(to) {
         Ok(record) => {
+            let slim_name = agentbridge::member_source::slim_destination(&record.to_candidate());
             let a2a_url = if record.a2a_url.is_empty() {
                 None
             } else {
@@ -557,6 +798,7 @@ fn resolve_handoff_target(
                 ));
             }
             Ok(HandoffTarget {
+                slim_name,
                 peer_agent_id: record.name,
                 peer_did: if record.did.is_empty() {
                     None
@@ -571,6 +813,10 @@ fn resolve_handoff_target(
         Err(err) if agentbridge::local_registry::is_ambiguous(&err) => Err(err),
         Err(_) => match slim_fallback {
             Some(endpoint) => Ok(HandoffTarget {
+                slim_name: agentbridge::member_source::peer_slim_name(
+                    to,
+                    agentbridge::member_source::parse_peer_did(to).as_deref(),
+                ),
                 peer_agent_id: to.to_string(),
                 peer_did: None,
                 a2a_url: None,
@@ -601,12 +847,13 @@ fn dispatch_peer_handoff(
 ) -> Result<(), String> {
     let registry = LocalAdapterRegistry::from_env();
     let target = resolve_handoff_target(to, slim_fallback, &registry)?;
+    require_handoff_peer_did(&target, to)?;
     let adapter = super::egress::live_adapter(LiveA2ATaskAdapterConfig {
         endpoint: target.slim_endpoint.clone().unwrap_or_default(),
         agent_id: from.to_string(),
-        local_name: Some(format!("agntcy/shadi/{from}-a2a-client")),
+        local_name: None,
         peer_agent_id: target.peer_agent_id.clone(),
-        destination: Some(format!("agntcy/shadi/{}-a2a", target.peer_agent_id)),
+        destination: Some(target.slim_name),
         a2a_url: target.a2a_url,
         a2a_binding: target.a2a_binding,
         peer_did: target.peer_did,
@@ -652,7 +899,11 @@ impl AgentExecutor for AgentBridgeExecutor {
             shadi_a2a::set_remote_parent(&span, message);
         }
         let _guard = span.enter();
-        let refuse_with = |state, reason: String, challenge: Option<&str>| {
+        let refuse_with = |state,
+                           reason: String,
+                           challenge: Option<&str>,
+                           retry_after_secs: Option<u64>,
+                           owner: Option<&str>| {
             let reason = format!("{reason} ({evaluation_id})");
             terminal_task(
                 task_id.clone(),
@@ -660,9 +911,11 @@ impl AgentExecutor for AgentBridgeExecutor {
                 state,
                 reason,
                 challenge,
+                retry_after_secs,
+                owner,
             )
         };
-        let refuse = |state, reason: String| refuse_with(state, reason, None);
+        let refuse = |state, reason: String| refuse_with(state, reason, None, None, None);
         if let Some(message) = ctx.message.as_ref() {
             if let Some(reason) = wrong_destination_reason(self.agent_did.as_deref(), message) {
                 span.record("a2a.outcome", "rejected");
@@ -670,11 +923,11 @@ impl AgentExecutor for AgentBridgeExecutor {
                 return refuse(TaskState::Rejected, reason);
             }
         }
-        let (raw, sender_did) = match ctx
-            .message
-            .as_ref()
-            .map(|m| admit_message(m, self.gate.as_deref(), &task_id))
-        {
+        let (raw, sender_did) = match ctx.message.as_ref().map(|m| {
+            let session_peer =
+                SessionPeer::from_service_params(self.session_bound, &ctx.service_params);
+            admit_message(m, self.gate.as_deref(), &task_id, &session_peer)
+        }) {
             Some(MessageAdmission::Proven {
                 did,
                 human_did,
@@ -690,12 +943,23 @@ impl AgentExecutor for AgentBridgeExecutor {
                 span.record("peer.did", did.as_str());
                 (payload, Some(did))
             }
-            Some(MessageAdmission::AuthRequired { reason, challenge }) => {
+            Some(MessageAdmission::AuthRequired {
+                reason,
+                challenge,
+                retry_after_secs,
+                owner,
+            }) => {
                 // Non-terminal: the client re-proves and sends again with this
                 // task id, and the stored task carries on from here.
                 span.record("a2a.outcome", "auth_required");
                 tracing::info!(%reason, "parked a task until the sender proves its DID");
-                return refuse_with(TaskState::AuthRequired, reason, challenge.as_deref());
+                return refuse_with(
+                    TaskState::AuthRequired,
+                    reason,
+                    challenge.as_deref(),
+                    retry_after_secs,
+                    owner.as_deref(),
+                );
             }
             Some(MessageAdmission::Forged { reason }) => {
                 span.record("a2a.outcome", "rejected");
@@ -889,9 +1153,33 @@ struct AgentBridgeRequestHandler {
     inner: DefaultRequestHandler,
     ready: Arc<Notify>,
     agent_id: String,
-    slim_endpoint: Option<String>,
+    agent_did: Option<String>,
+    /// The node this agent's card names, which is not the one the executor
+    /// dials: that card answers readers elsewhere.
+    advertised_slim: Option<String>,
     a2a_listen: Option<String>,
     a2a_binding: A2ABinding,
+    session_bound: bool,
+}
+
+/// `get_task` never passes through the executor's admission gate, so on a
+/// session-bound listener any peer admitted at the SLIM level could read other
+/// callers' tasks. Refuse it there.
+fn refuse_task_access(session_bound: bool, method: &str) -> Result<(), A2AError> {
+    if session_bound {
+        return Err(A2AError::unsupported_operation(format!(
+            "{method}: task access is unavailable on a session-bound listener"
+        )));
+    }
+    Ok(())
+}
+
+/// `list_tasks`, `cancel_task` and `subscribe_to_task` are refused on every
+/// listener: an HTTP, JSON-RPC or gRPC caller is unauthenticated, and under
+/// closed SLIM admission any member could reach another member's tasks. Only
+/// `get_task` by id stays, for a client fetching its own parked task.
+fn task_control_refused(method: &str) -> A2AError {
+    A2AError::unsupported_operation(format!("{method}: unavailable on an agentbridge listener"))
 }
 
 impl AgentBridgeRequestHandler {
@@ -899,33 +1187,38 @@ impl AgentBridgeRequestHandler {
         adapter: Arc<dyn CliAdapter>,
         agent_id: &str,
         agent_did: Option<&str>,
-        slim_endpoint: Option<&str>,
+        slim: Option<SlimNode<'_>>,
         a2a_listen: Option<&str>,
         a2a_binding: A2ABinding,
         ready: Arc<Notify>,
         verbose: bool,
         egress: Arc<dyn AgentVerifier>,
         gate: Option<Arc<CredentialGate>>,
+        session_bound: bool,
     ) -> Self {
+        let agent_did = agent_did.filter(|did| !did.is_empty()).map(str::to_string);
         Self {
             inner: DefaultRequestHandler::new(
                 AgentBridgeExecutor {
                     adapter,
-                    agent_did: agent_did
-                        .filter(|did| !did.is_empty())
-                        .map(str::to_string),
-                    slim_endpoint: slim_endpoint.map(str::to_string),
+                    agent_did: agent_did.clone(),
+                    // The executor sends from here, so it takes the node this
+                    // process attaches to, not the one its card names.
+                    slim_endpoint: slim.map(|slim| slim.dial.to_string()),
                     verbose,
                     egress,
                     gate,
+                    session_bound,
                 },
-                InMemoryTaskStore::new(),
+                BoundedTaskStore::new(DEFAULT_TASK_CAPACITY, DEFAULT_PARKED_TTL),
             ),
             ready,
             agent_id: agent_id.to_string(),
-            slim_endpoint: slim_endpoint.map(str::to_string),
+            agent_did,
+            advertised_slim: slim.map(|slim| slim.advertised.to_string()),
             a2a_listen: a2a_listen.map(str::to_string),
             a2a_binding,
+            session_bound,
         }
     }
 }
@@ -960,31 +1253,32 @@ impl RequestHandler for AgentBridgeRequestHandler {
         params: &A2AServiceParams,
         req: GetTaskRequest,
     ) -> Result<Task, A2AError> {
+        refuse_task_access(self.session_bound, "get_task")?;
         self.inner.get_task(params, req).await
     }
 
     async fn list_tasks(
         &self,
-        params: &A2AServiceParams,
-        req: ListTasksRequest,
+        _params: &A2AServiceParams,
+        _req: ListTasksRequest,
     ) -> Result<ListTasksResponse, A2AError> {
-        self.inner.list_tasks(params, req).await
+        Err(task_control_refused("list_tasks"))
     }
 
     async fn cancel_task(
         &self,
-        params: &A2AServiceParams,
-        req: CancelTaskRequest,
+        _params: &A2AServiceParams,
+        _req: CancelTaskRequest,
     ) -> Result<Task, A2AError> {
-        self.inner.cancel_task(params, req).await
+        Err(task_control_refused("cancel_task"))
     }
 
     async fn subscribe_to_task(
         &self,
-        params: &A2AServiceParams,
-        req: SubscribeToTaskRequest,
+        _params: &A2AServiceParams,
+        _req: SubscribeToTaskRequest,
     ) -> Result<BoxStream<'static, Result<StreamResponse, A2AError>>, A2AError> {
-        self.inner.subscribe_to_task(params, req).await
+        Err(task_control_refused("subscribe_to_task"))
     }
 
     async fn create_push_config(
@@ -1026,7 +1320,8 @@ impl RequestHandler for AgentBridgeRequestHandler {
     ) -> Result<AgentCard, A2AError> {
         Ok(build_agent_card(
             &self.agent_id,
-            self.slim_endpoint.as_deref(),
+            self.agent_did.as_deref(),
+            self.advertised_slim.as_deref(),
             self.a2a_listen.as_deref(),
             self.a2a_binding,
         ))
@@ -1040,6 +1335,7 @@ impl RequestHandler for AgentBridgeRequestHandler {
 /// this adapter's card looks like.
 fn build_agent_card(
     agent_id: &str,
+    did: Option<&str>,
     slim_endpoint: Option<&str>,
     a2a_listen: Option<&str>,
     a2a_binding: A2ABinding,
@@ -1047,6 +1343,7 @@ fn build_agent_card(
     agent_card_with(
         &super::card::config(),
         agent_id,
+        did,
         slim_endpoint,
         a2a_listen,
         a2a_binding,
@@ -1056,6 +1353,7 @@ fn build_agent_card(
 fn agent_card_with(
     card: &super::card::CardConfig,
     agent_id: &str,
+    did: Option<&str>,
     slim_endpoint: Option<&str>,
     a2a_listen: Option<&str>,
     a2a_binding: A2ABinding,
@@ -1064,8 +1362,9 @@ fn agent_card_with(
     if let Some(endpoint) = slim_endpoint {
         supported_interfaces.push(AgentInterface::new(
             format!(
-                "slim://{}/agntcy/shadi/{agent_id}-a2a",
-                super::announce::slim_node(endpoint)
+                "slim://{}/{}",
+                super::announce::slim_node(endpoint),
+                agentbridge::member_source::peer_slim_name(agent_id, did)
             ),
             TRANSPORT_PROTOCOL_SLIMRPC,
         ));
@@ -1157,33 +1456,115 @@ fn require_sandbox_enforced(agent_id: &str, endpoint: &str) -> Result<(), String
     ))
 }
 
+/// The admission mode this listener starts under, from `SHADI_SLIM_ADMISSION`.
+///
+/// Read before any SLIM connection. A bad value, or `open` together with
+/// `SLIM_MEMBER_DIDS`, stops startup (see [`shadi_identity::slim_admission_from_env`]).
+/// `open` is accepted: the transport then admits any `did:key`, so the
+/// message-level gate is the admission check (see [`open_admission_gate_check`]).
+fn listener_admission() -> Result<shadi_identity::SlimAdmission, String> {
+    shadi_identity::slim_admission_from_env().map_err(|e| format!("SLIM admission error: {e}"))
+}
+
+/// Whether the SLIM listener binds each admitted message to the verified peer of
+/// its session. Only open admission does: under closed admission the
+/// `SLIM_MEMBER_DIDS` allow-list already decides who may connect. The HTTP,
+/// JSON-RPC and gRPC listeners never call this: their peer comes from
+/// caller-supplied headers, so they are never session-bound.
+fn listener_session_bound(admission: shadi_identity::SlimAdmission) -> bool {
+    admission == shadi_identity::SlimAdmission::Open
+}
+
+/// The refusal for a listener with neither message gate: no `--admission-policy`
+/// and no `SHADI_MEMBER_HUMAN_DIDS`.
+fn no_message_gate_refusal() -> String {
+    "refusing to start: no --admission-policy and SHADI_MEMBER_HUMAN_DIDS is unset \
+     — this listener would admit any caller with no credential and no human binding. \
+     Set --admission-policy, or set SHADI_MEMBER_HUMAN_DIDS to the human DIDs this \
+     listener admits."
+        .to_string()
+}
+
+/// Open admission admits any `did:key` at the transport, so the message-level gate
+/// is the only admission check. Refuse before SLIM is connected, and before the
+/// listener announces itself, when neither gate is configured. Closed admission is
+/// not checked here: [`credential_gate`] still runs after the app exists, as before.
+fn open_admission_gate_check(
+    admission: shadi_identity::SlimAdmission,
+    has_policy: bool,
+    human_dids: usize,
+) -> Result<(), String> {
+    if admission == shadi_identity::SlimAdmission::Open && !has_policy && human_dids == 0 {
+        return Err(no_message_gate_refusal());
+    }
+    Ok(())
+}
+
+/// How many DIDs `SLIM_MEMBER_DIDS` lists (comma-separated, blanks skipped).
+fn member_did_count() -> usize {
+    std::env::var("SLIM_MEMBER_DIDS")
+        .map(|v| v.split(',').filter(|s| !s.trim().is_empty()).count())
+        .unwrap_or(0)
+}
+
+/// The startup line stating the effective admission mode. Only the count of
+/// allow-listed DIDs, never the DIDs.
+fn admission_banner(mode: shadi_identity::SlimAdmission, member_count: usize) -> String {
+    match mode {
+        shadi_identity::SlimAdmission::Closed => {
+            let noun = if member_count == 1 { "DID" } else { "DIDs" };
+            format!("SLIM admission: closed (SLIM_MEMBER_DIDS allow-list, {member_count} {noun})")
+        }
+        shadi_identity::SlimAdmission::Open => {
+            "SLIM admission: open (any did:key may connect; the admission gate decides)".to_string()
+        }
+    }
+}
+
 /// Start a SLIM A2A listener that forwards incoming tasks to `adapter`.
 ///
 /// Listens indefinitely under `agntcy/shadi/<agent_id>-a2a` until Ctrl-C.
-/// Coding-agent adapters authenticate via DID/keys only — see
-/// [`shadi_identity::require_did_auth_from_env`].
+/// Coding-agent adapters authenticate via DID/keys only: closed admission through
+/// [`shadi_identity::require_did_auth_from_env`], open admission through
+/// [`shadi_identity::SlimAuth::did_open`]. Startup checks run in this order: the
+/// sandbox; then [`listener_admission`] and, under open admission,
+/// [`open_admission_gate_check`], both before connecting to SLIM; then the SLIM
+/// connection and app ([`open_listener_app`]); then `credential_gate`.
+/// Where a SLIM listener attaches, and the node a reader elsewhere is told to
+/// reach it at. They are the same string on one host and differ behind a
+/// published container port or an ingress, so they are carried together
+/// rather than as two addresses that look alike.
+#[derive(Clone, Copy)]
+struct SlimNode<'a> {
+    dial: &'a str,
+    advertised: &'a str,
+}
+
 fn run_slim_listener(
     agent_id: &str,
     adapter: Arc<dyn CliAdapter>,
-    endpoint: &str,
+    node: SlimNode<'_>,
     a2a_listen: Option<&str>,
     a2a_binding: A2ABinding,
     dir_publish: Option<&DirPublishOptions>,
     admission_policy: Option<&Path>,
     verbose: bool,
 ) -> Result<(), String> {
-    let agent_name = format!("agntcy/shadi/{agent_id}-a2a");
-
+    let SlimNode {
+        dial: endpoint,
+        advertised,
+    } = node;
     require_sandbox_enforced(agent_id, endpoint)?;
-
-    // Security posture: incoming A2A tasks are executed by the local CLI tool,
-    // constrained by whatever SHADI sandbox policy wraps this process (required
-    // above). Sandboxing bounds what a task CAN do; SLIM_MEMBER_DIDS still
-    // decides WHO may send one — only expose this listener to trusted SLIM peers.
-    eprintln!(
-        "⚠️  Incoming A2A tasks on {agent_name} are executed by the local '{agent_id}' \
-         CLI tool. Only expose this listener to trusted SLIM peers."
-    );
+    // Before any SLIM connection, so a refused mode leaves nothing half-started.
+    // (`credential_gate` below stays where it was: it needs the listener's DID.)
+    let admission = listener_admission()?;
+    // Open admission is only as strict as its message gate, so refuse a listener
+    // without one before it connects or announces itself.
+    open_admission_gate_check(
+        admission,
+        admission_policy.is_some(),
+        allowed_human_dids().len(),
+    )?;
 
     let access = ClientAccess::from_env(Some(agent_id))?;
 
@@ -1196,18 +1577,38 @@ fn run_slim_listener(
         .connect(access.client_config(endpoint))
         .map_err(|e| format!("SLIM connect failed: {e:?}"))?;
 
-    let name_ref = Arc::new(parse_name(&agent_name)?);
-    let auth = shadi_identity::require_did_auth_from_env(agent_id)
-        .map_err(|e| format!("SLIM auth error: {e}"))?;
-    let app = shadi_identity::create_app(&service, name_ref.clone(), &auth)
-        .map_err(|e| format!("SLIM create_app failed: {e:?}"))?;
-    app.subscribe(name_ref.clone(), Some(connection_id))
-        .map_err(|e| format!("SLIM subscribe failed: {e:?}"))?;
+    let ListenerApp {
+        app,
+        did,
+        name: agent_name,
+        name_ref,
+        tool_name_ref,
+    } = open_listener_app(&service, agent_id, connection_id, admission)?;
 
-    let did = match &auth {
-        shadi_identity::SlimAuth::Did { did, .. } => did.clone(),
-        shadi_identity::SlimAuth::SharedSecret(_) => String::new(),
-    };
+    // Security posture: incoming A2A tasks are executed by the local CLI tool,
+    // constrained by whatever SHADI sandbox policy wraps this process (required
+    // above). Sandboxing bounds what a task CAN do. Which DIDs may open a SLIM
+    // session depends on the admission mode. Closed (the default): SLIM_MEMBER_DIDS
+    // is the transport allow-list passed to SLIM's create_app (see
+    // shadi_identity::did_auth_from_env). Open: any did:key that proves its key may
+    // connect, so the transport admits anyone and the message-level check below is
+    // the only gate. That check is the OID4VP gate when --admission-policy is given
+    // (built by credential_gate), and SHADI_MEMBER_HUMAN_DIDS, which startup requires
+    // when there is no gate. Under open admission a message must also come from the
+    // verified peer of its SLIM session (session-bound, see listener_session_bound).
+    // Only expose this listener to trusted SLIM peers.
+    eprintln!(
+        "⚠️  Incoming A2A tasks on {agent_name} are executed by the local '{agent_id}' \
+         CLI tool. Only expose this listener to trusted SLIM peers."
+    );
+    // The effective admission mode, counts only (never the DIDs).
+    let member_count = member_did_count();
+    eprintln!("{}", admission_banner(admission, member_count));
+    tracing::info!(
+        admission = admission.as_str(),
+        member_dids = member_count,
+        "SLIM listener admission mode"
+    );
     // An announced listener is found through its dir-runtime descriptor
     // instead (one record per listener).
     let _local_lease = if did.is_empty() || super::announce::enabled() {
@@ -1223,6 +1624,7 @@ fn run_slim_listener(
                     .unwrap_or_default(),
                 a2a_binding,
                 pid: std::process::id(),
+                slim_name: agent_name.clone(),
             },
         ) {
             Ok(lease) => Some(lease),
@@ -1234,11 +1636,10 @@ fn run_slim_listener(
     };
 
     if let Some(opts) = dir_publish {
-        let did = match &auth {
-            shadi_identity::SlimAuth::Did { did, .. } => Some(did.as_str()),
-            shadi_identity::SlimAuth::SharedSecret(_) => None,
-        };
-        if let Err(e) = publish_card_to_dir(agent_id, Some(endpoint), a2a_listen, a2a_binding, did, opts) {
+        let did = (!did.is_empty()).then_some(did.as_str());
+        if let Err(e) =
+            publish_card_to_dir(agent_id, Some(advertised), a2a_listen, a2a_binding, did, opts)
+        {
             eprintln!("[agentbridge] DIR publish failed: {e}");
         }
     }
@@ -1259,13 +1660,14 @@ fn run_slim_listener(
         adapter,
         agent_id,
         (!did.is_empty()).then_some(did.as_str()),
-        Some(endpoint),
+        Some(node),
         a2a_listen,
         a2a_binding,
         ready,
         verbose,
         egress::policy(),
         gate,
+        listener_session_bound(admission),
     ));
     SlimRpcHandler::new(handler).register(server.as_ref());
 
@@ -1326,6 +1728,9 @@ fn run_slim_listener(
     });
 
     let _ = app.unsubscribe(name_ref, Some(connection_id));
+    if let Some(tool_name_ref) = tool_name_ref {
+        let _ = app.unsubscribe(tool_name_ref, Some(connection_id));
+    }
     let _ = service.disconnect(connection_id);
     let _ = service.shutdown();
 
@@ -1333,6 +1738,79 @@ fn run_slim_listener(
 }
 
 // ─── SLIM helper fns (mirrors shadi_mas::experiments internals) ───────────────
+
+/// A listener's SLIM app, subscribed under its DID's name (agntcy/shadi#563)
+/// and, for one release, its tool's.
+struct ListenerApp {
+    app: Arc<slim_bindings::App>,
+    did: String,
+    name: String,
+    name_ref: Arc<Name>,
+    tool_name_ref: Option<Arc<Name>>,
+}
+
+/// The listener's SLIM app under `admission`. Closed admission authenticates with
+/// the `SLIM_MEMBER_DIDS` allow-list. Open admission admits any `did:key` that
+/// proves its key. Both use the agent's DID from `agent_identity_from_env`, so the
+/// listener's DID is the same in either mode.
+fn open_listener_app(
+    service: &Service,
+    agent_id: &str,
+    connection_id: u64,
+    admission: shadi_identity::SlimAdmission,
+) -> Result<ListenerApp, String> {
+    let auth = match admission {
+        shadi_identity::SlimAdmission::Closed => {
+            shadi_identity::require_did_auth_from_env(agent_id)
+        }
+        shadi_identity::SlimAdmission::Open => shadi_identity::agent_identity_from_env(agent_id)
+            .and_then(|agent| shadi_identity::SlimAuth::did_open(&agent)),
+    }
+    .map_err(|e| format!("SLIM auth error: {e}"))?;
+    let did = match &auth {
+        shadi_identity::SlimAuth::Did { did, .. } => did.clone(),
+        shadi_identity::SlimAuth::SharedSecret(_) => String::new(),
+    };
+    let name = agentbridge::member_source::peer_slim_name(agent_id, Some(&did));
+    let name_ref = Arc::new(parse_name(&name)?);
+    let app =
+        shadi_identity::create_app(service, name_ref.clone(), &auth).map_err(|e| match e {
+            shadi_identity::IdentityError::Slim(e) => format!("SLIM create_app failed: {e:?}"),
+            e => format!("SLIM create_app failed: {e}"),
+        })?;
+    app.subscribe(name_ref.clone(), Some(connection_id))
+        .map_err(|e| format!("SLIM subscribe failed: {e:?}"))?;
+    let tool_name_ref = subscribe_tool_name(&app, agent_id, &name, connection_id)?;
+    Ok(ListenerApp {
+        app,
+        did,
+        name,
+        name_ref,
+        tool_name_ref,
+    })
+}
+
+/// Also answer on the tool's name, which callers from before agntcy/shadi#563
+/// address. It goes in the next release.
+fn subscribe_tool_name(
+    app: &slim_bindings::App,
+    agent_id: &str,
+    agent_name: &str,
+    connection_id: u64,
+) -> Result<Option<Arc<Name>>, String> {
+    let tool_name = agentbridge::member_source::slim_channel_name(agent_id);
+    if tool_name == agent_name {
+        return Ok(None);
+    }
+    let tool_name_ref = Arc::new(parse_name(&tool_name)?);
+    app.subscribe(tool_name_ref.clone(), Some(connection_id))
+        .map_err(|e| format!("SLIM subscribe failed: {e:?}"))?;
+    eprintln!(
+        "[agentbridge] also answering on {tool_name}, the name callers from before \
+         agntcy/shadi#563 use; it is removed in the next release"
+    );
+    Ok(Some(tool_name_ref))
+}
 
 fn parse_name(name: &str) -> Result<Name, String> {
     Name::from_string(name.to_string())
@@ -1344,16 +1822,26 @@ fn parse_name(name: &str) -> Result<Name, String> {
 /// Emitted as `StreamResponse::Task`, which the handler persists, so the task
 /// the client is told about exists in the store — `AuthRequired` is
 /// non-terminal in the protocol and has to be fetchable to be resumed.
+///
+/// `owner` is the proven DID a resumable park waits on. It is stamped under
+/// [`PARKED_OWNER_METADATA_KEY`], so the task store caps that DID's parks
+/// without touching anyone else's.
 fn terminal_task(
     task_id: String,
     context_id: String,
     state: TaskState,
     reason: String,
     challenge: Option<&str>,
+    retry_after_secs: Option<u64>,
+    owner: Option<&str>,
 ) -> BoxStream<'static, Result<StreamResponse, A2AError>> {
     let message = Message::new(Role::Agent, vec![Part::text(reason)]);
     let message = match challenge {
         Some(challenge) => shadi_a2a::insert_challenge(message, challenge),
+        None => message,
+    };
+    let message = match retry_after_secs {
+        Some(secs) => shadi_a2a::insert_retry_after(message, secs),
         None => message,
     };
     let task = Task {
@@ -1366,7 +1854,11 @@ fn terminal_task(
         },
         artifacts: None,
         history: None,
-        metadata: None,
+        metadata: owner.map(|owner| {
+            [(PARKED_OWNER_METADATA_KEY.to_string(), owner.into())]
+                .into_iter()
+                .collect()
+        }),
     };
     Box::pin(futures::stream::once(async move {
         Ok(StreamResponse::Task(task))
@@ -1386,6 +1878,12 @@ enum MessageAdmission {
         reason: String,
         /// A serialised challenge for the caller to answer, when one is due.
         challenge: Option<String>,
+        /// Seconds the caller should wait before sending again, when no
+        /// challenge could be issued yet.
+        retry_after_secs: Option<u64>,
+        /// The proven DID a resumable park waits on: set with a challenge or
+        /// a retry-after, `None` for a refusal the caller cannot resume.
+        owner: Option<String>,
     },
     Forged {
         reason: String,
@@ -1423,12 +1921,15 @@ fn admit_message(
     message: &Message,
     gate: Option<&CredentialGate>,
     task_id: &str,
+    session_peer: &SessionPeer,
 ) -> MessageAdmission {
     let text = extract_text(message);
     if text == "(no text parts)" || !shadi_identity::looks_like_did_proof(text.as_bytes()) {
         return MessageAdmission::AuthRequired {
             reason: "DID proof required on the message".to_string(),
             challenge: None,
+            retry_after_secs: None,
+            owner: None,
         };
     }
     let verified = match shadi_identity::unwrap_signed_message(text.as_bytes()) {
@@ -1440,9 +1941,16 @@ fn admit_message(
             return MessageAdmission::AuthRequired {
                 reason: "DID proof required on the message".to_string(),
                 challenge: None,
+                retry_after_secs: None,
+                owner: None,
             };
         }
     };
+    // Before any binding or credential work, so a relayed message never spends
+    // the signer's nonce.
+    if let Some(reason) = relayed_reason(session_peer, &verified.did) {
+        return MessageAdmission::Forged { reason };
+    }
     match admit_binding(
         verified.did,
         &verified.payload,
@@ -1513,17 +2021,29 @@ fn admit_credential(
     }
 }
 
-/// Park the caller with a fresh challenge bound to `did`.
+/// Park the caller with a fresh challenge bound to `did`. A full nonce store
+/// parks it with no challenge and a retry-after instead: the caller has done
+/// nothing wrong, so the task stays resumable.
 fn challenge_for(gate: &CredentialGate, task_id: &str, did: &str, now: i64) -> MessageAdmission {
     let forged = |reason: String| MessageAdmission::Forged { reason };
     let challenge = match gate.nonces.issue(task_id, did, now) {
         Ok(challenge) => challenge,
+        Err(err @ shadi_credential::CredentialError::ChallengeCapacity { retry_after_secs }) => {
+            return MessageAdmission::AuthRequired {
+                reason: format!("listener busy: {err}"),
+                challenge: None,
+                retry_after_secs: Some(retry_after_secs),
+                owner: Some(did.to_string()),
+            };
+        }
         Err(err) => return forged(err.to_string()),
     };
     match serde_json::to_string(&challenge) {
         Ok(json) => MessageAdmission::AuthRequired {
             reason: "credential required: answer the challenge with a presentation".to_string(),
             challenge: Some(json),
+            retry_after_secs: None,
+            owner: Some(did.to_string()),
         },
         Err(err) => forged(err.to_string()),
     }
@@ -1551,6 +2071,8 @@ fn admit_binding(
         return MessageAdmission::AuthRequired {
             reason: "agent binding required: this listener admits agents by human DID".to_string(),
             challenge: None,
+            retry_after_secs: None,
+            owner: None,
         };
     }
 
@@ -1560,6 +2082,8 @@ fn admit_binding(
             return MessageAdmission::AuthRequired {
                 reason: format!("agent binding is malformed: {err}"),
                 challenge: None,
+                retry_after_secs: None,
+                owner: None,
             };
         }
     };
@@ -1759,6 +2283,7 @@ fn run_unicast_listener(
             a2a_url: a2a_url.clone(),
             a2a_binding,
             pid: std::process::id(),
+            slim_name: String::new(),
         }) {
             Ok(lease) => Some(lease),
             Err(err) => {
@@ -1781,6 +2306,9 @@ fn run_unicast_listener(
     let gate = credential_gate(admission_policy, &did)?;
     let ready = Arc::new(Notify::new());
     let adapter_for_shutdown = Arc::clone(&adapter);
+    // Never session-bound: HTTP, JSON-RPC and gRPC callers name their peer in
+    // headers, which they can spoof. Only the SLIM listener sets this from its
+    // admission mode (see `listener_session_bound`).
     let handler = Arc::new(AgentBridgeRequestHandler::new(
         adapter,
         agent_id,
@@ -1792,6 +2320,7 @@ fn run_unicast_listener(
         verbose,
         egress::policy(),
         gate,
+        false,
     ));
 
     let runtime = TokioRuntimeBuilder::new_current_thread()
@@ -1837,7 +2366,14 @@ fn run_unicast_listener(
                     A2ABinding::HttpJson => a2a_server::rest::rest_router(handler),
                     A2ABinding::Grpc | A2ABinding::Slim => unreachable!(),
                 };
-                let router = with_agent_card(router, agent_id, slim_endpoint, listen, a2a_binding);
+                let router = with_agent_card(
+                    router,
+                    agent_id,
+                    Some(did.as_str()),
+                    slim_endpoint,
+                    listen,
+                    a2a_binding,
+                );
                 http_server(addr, listener, router).await?
             }
         };
@@ -1868,11 +2404,12 @@ fn run_unicast_listener(
 fn with_agent_card(
     router: axum::Router,
     agent_id: &str,
+    did: Option<&str>,
     slim_endpoint: Option<&str>,
     listen: &str,
     a2a_binding: A2ABinding,
 ) -> axum::Router {
-    let card = build_agent_card(agent_id, slim_endpoint, Some(listen), a2a_binding);
+    let card = build_agent_card(agent_id, did, slim_endpoint, Some(listen), a2a_binding);
     router.merge(a2a_server::agent_card::agent_card_router(
         std::sync::Arc::new(a2a_server::StaticAgentCard::new(card)),
     ))
@@ -1984,7 +2521,7 @@ fn publish_card_to_dir(
     did: Option<&str>,
     opts: &DirPublishOptions,
 ) -> anyhow::Result<()> {
-    let card = build_agent_card(agent_id, slim_endpoint, a2a_listen, a2a_binding);
+    let card = build_agent_card(agent_id, did, slim_endpoint, a2a_listen, a2a_binding);
     let card_json = serde_json::to_value(&card)?;
     let record = agentbridge::dir_registry::wrap_agent_card(&card_json, did);
 
@@ -2005,12 +2542,193 @@ fn publish_card_to_dir(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn agent_is_named_after_its_profile_without_record_or_name() {
+        let name = agent_name(None, None, "claude-code").unwrap();
+        assert_eq!(name.id, "claude-code");
+        assert_eq!(name.source, NameSource::Profile);
+    }
+
+    #[test]
+    fn record_agent_is_named_after_record_and_profile() {
+        let name = agent_name(None, Some("code-review"), "claude-code-isolated").unwrap();
+        assert_eq!(name.id, "code-review-claude-code-isolated");
+        assert_eq!(name.source, NameSource::Record);
+    }
+
+    #[test]
+    fn record_name_characters_slim_cannot_hold_are_replaced() {
+        let name = agent_name(None, Some("agntcy/k8s.troubleshoot"), "codex-isolated").unwrap();
+        let (prefix, rest) = name.id.split_at("agntcy-k8s-troubleshoot-".len());
+        assert_eq!(prefix, "agntcy-k8s-troubleshoot-");
+        // A name that had characters replaced gains a digest of the original.
+        assert_eq!(rest.len(), DIGEST_LEN + "-codex-isolated".len(), "{}", name.id);
+        assert!(rest.ends_with("-codex-isolated"), "{}", name.id);
+    }
+
+    #[test]
+    fn long_record_name_is_shortened_to_keep_the_profile() {
+        let record = "a".repeat(100);
+        let name = agent_name(None, Some(&record), "claude-code-isolated").unwrap();
+        assert_eq!(name.id.len(), 64);
+        assert!(name.id.ends_with("-claude-code-isolated"), "{}", name.id);
+    }
+
+    #[test]
+    fn long_record_names_that_share_a_prefix_stay_apart() {
+        let prefix = "directory.agntcy.org/cisco/".to_string() + &"x".repeat(40);
+        let one = agent_name(
+            None,
+            Some(&(prefix.clone() + "-review")),
+            "claude-code-isolated",
+        );
+        let two = agent_name(None, Some(&(prefix + "-triage")), "claude-code-isolated");
+        let (one, two) = (one.unwrap().id, two.unwrap().id);
+        assert_ne!(one, two);
+        assert!(one.len() <= 64 && two.len() <= 64, "{one} {two}");
+        // A name that fits is left as it is.
+        let name = agent_name(None, Some("code-review"), "claude-code-isolated").unwrap();
+        assert_eq!(name.id, "code-review-claude-code-isolated");
+    }
+
+    #[test]
+    fn a_profile_id_without_room_for_the_whole_digest_is_refused() {
+        // 64 - 55 - 1 = 8 characters: the digest alone still fits.
+        for id_len in [54, 55] {
+            let one = agent_name(None, Some("code-review"), &"p".repeat(id_len)).unwrap().id;
+            let two = agent_name(None, Some("code-triage"), &"p".repeat(id_len)).unwrap().id;
+            assert!(one.len() <= 64, "{one}");
+            assert_ne!(one, two);
+        }
+        for id_len in 56..=63 {
+            let err = agent_name(None, Some("code-review"), &"p".repeat(id_len)).unwrap_err();
+            assert!(err.to_string().contains("longer than 64"), "{id_len}: {err}");
+        }
+        // A replaced name short enough to fit without its digest is refused
+        // too, or `org/a` and `org-a` would share one id.
+        let profile = "p".repeat(58);
+        let err = agent_name(None, Some("org/a"), &profile).unwrap_err();
+        assert!(err.to_string().contains("longer than 64"), "{err}");
+        let plain = agent_name(None, Some("org-a"), &profile).unwrap().id;
+        assert_eq!(plain, format!("org-a-{profile}"));
+    }
+
+    #[test]
+    fn record_names_that_only_differ_in_replaced_characters_stay_apart() {
+        let slash = agent_name(None, Some("org/skill"), "claude-code-isolated").unwrap().id;
+        let hyphen = agent_name(None, Some("org-skill"), "claude-code-isolated").unwrap().id;
+        assert_eq!(hyphen, "org-skill-claude-code-isolated");
+        assert_ne!(slash, hyphen);
+        assert!(slash.starts_with("org-skill-"), "{slash}");
+        assert!(slash.ends_with("-claude-code-isolated"), "{slash}");
+    }
+
+    #[test]
+    fn a_derived_name_slim_cannot_hold_is_refused_with_its_source() {
+        for record in [None, Some("code-review")] {
+            let err = agent_name(None, record, "gpt-4.1").unwrap_err().to_string();
+            assert!(err.contains("'.'"), "{err}");
+            assert!(err.contains("--name"), "{err}");
+            let source = if record.is_some() {
+                "--record"
+            } else {
+                "from the profile"
+            };
+            assert!(err.contains(source), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_name_with_bad_characters_is_told_about_them_before_its_length() {
+        let name = "é".repeat(40); // 40 characters, 80 bytes
+        let err = validate_agent_name(&name).unwrap_err().to_string();
+        assert!(err.contains("'é'"), "{err}");
+        let err = validate_agent_name(&format!("{}/", "r".repeat(70)))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("'/'"), "{err}");
+    }
+
+    #[test]
+    fn record_name_keeps_the_characters_slim_can_hold() {
+        let name = agent_name(None, Some("code--review_v2"), "codex-isolated").unwrap();
+        assert_eq!(name.id, "code--review_v2-codex-isolated");
+        let name = agent_name(None, Some("-/lead"), "codex-isolated").unwrap();
+        assert!(name.id.starts_with("lead-"), "{}", name.id);
+        assert_eq!(name.id.len(), "lead--codex-isolated".len() + DIGEST_LEN);
+        let name = agent_name(None, Some("code-review-"), "codex-isolated").unwrap();
+        assert_eq!(name.id, "code-review--codex-isolated");
+    }
+
+    #[test]
+    fn agent_is_named_after_the_loaded_profiles_id_not_its_file_name() {
+        let _guard = crate::commands::test_env_lock();
+        let profiles = tempfile::tempdir().unwrap();
+        std::fs::write(
+            profiles.path().join("alias.json"),
+            r#"{"id":"reviewer","bin":"/bin/echo","execute":{"args":["{prompt}"]}}"#,
+        )
+        .unwrap();
+        std::env::set_var("AGENTBRIDGE_PROFILES_DIR", profiles.path());
+        let alias = profile_id("alias");
+        let bundled = profile_id("claude-code");
+        let stdio = profile_id("generic-stdio");
+        std::env::remove_var("AGENTBRIDGE_PROFILES_DIR");
+        assert_eq!(alias.unwrap(), "reviewer");
+        assert_eq!(bundled.unwrap(), "claude-code");
+        assert_eq!(stdio.unwrap(), "generic-stdio");
+    }
+
+    #[test]
+    fn record_name_without_usable_characters_falls_back_to_the_profile() {
+        let name = agent_name(None, Some("/./"), "codex-isolated").unwrap();
+        assert_eq!(name.id, "codex-isolated");
+    }
+
+    #[test]
+    fn name_flag_overrides_record_and_profile() {
+        let name = agent_name(Some("reviewer"), Some("code-review"), "claude-code").unwrap();
+        assert_eq!(name.id, "reviewer");
+        assert_eq!(name.source, NameSource::Flag);
+    }
+
+    #[test]
+    fn name_flag_slim_cannot_hold_is_rejected_with_the_reason() {
+        for (bad, why) in [
+            ("", "empty"),
+            ("team/reviewer", "'/'"),
+            ("re viewer", "' '"),
+            ("-reviewer", "start with '-'"),
+            (&"r".repeat(65), "64"),
+        ] {
+            let err = agent_name(Some(bad), None, "claude-code")
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("--name"), "{err}");
+            assert!(err.contains(why), "{bad:?}: {err}");
+        }
+    }
+
     use super::*;
 
     #[test]
     fn unknown_tool_lists_profiles_and_generic_stdio() {
-        let err = run("gemini", None, &[], None, None, A2ABinding::Grpc, None, None, false)
-            .expect_err("no gemini profile");
+        let err = run(
+            "gemini",
+            &agent_name(None, None, "gemini").unwrap(),
+            None,
+            &[],
+            ListenerOptions {
+                slim_endpoint: None,
+                slim_advertise: None,
+                a2a_listen: None,
+                a2a_binding: A2ABinding::Grpc,
+                admission_policy: None,
+                verbose: false,
+            },
+            None,
+        )
+        .expect_err("no gemini profile");
         let msg = err.to_string();
         assert!(msg.contains("claude-code"));
         assert!(msg.contains("generic-stdio"));
@@ -2196,6 +2914,7 @@ test push ... FAILED
             a2a_url: url.to_string(),
             a2a_binding: A2ABinding::Grpc,
             pid: std::process::id(),
+            slim_name: String::new(),
         }
     }
 
@@ -2224,6 +2943,17 @@ test push ... FAILED
         );
         let by_did = resolve_handoff_target("did:key:zCopilot", None, &registry).expect("did");
         assert_eq!(by_did.a2a_url, target.a2a_url);
+        // A lease from before agntcy/shadi#563 names no SLIM name.
+        assert_eq!(target.slim_name, "agntcy/shadi/copilot-a2a");
+
+        // With no lease, a NEXT to a DID goes to that DID's name.
+        let did = shadi_identity::AgentIdentity::generate().unwrap().did();
+        let unleased =
+            resolve_handoff_target(&did, Some("127.0.0.1:9"), &registry).expect("fallback");
+        assert_eq!(
+            Some(unleased.slim_name),
+            agentbridge::member_source::did_slim_name(&did)
+        );
         drop(_lease);
         let _ = fs::remove_dir_all(dir);
     }
@@ -2263,6 +2993,196 @@ test push ... FAILED
         let err = resolve_handoff_target("claude-code", None, &registry).unwrap_err();
         assert!(err.contains("list --local"), "{err}");
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_slim_handoff_needs_the_peer_did_under_open_admission() {
+        let (dir, registry) = scratch_registry();
+        let _lease = registry
+            .publish(&handoff_record(
+                "withdid",
+                "did:key:zWithDid",
+                "127.0.0.1:47357",
+                "",
+            ))
+            .unwrap();
+        // `publish` refuses an empty DID, so a lease without one (an older
+        // writer's) is built directly.
+        let nodid = |a2a_url: Option<&str>, a2a_binding: Option<A2ABinding>| HandoffTarget {
+            peer_agent_id: "nodid".to_string(),
+            peer_did: None,
+            slim_name: "agntcy/shadi/nodid-a2a".to_string(),
+            a2a_url: a2a_url.map(str::to_string),
+            a2a_binding,
+            slim_endpoint: Some("127.0.0.1:47357".to_string()),
+        };
+
+        let open = crate::commands::AdmissionEnv::open();
+        // An empty lease DID and the `--slim-endpoint` fallback both have none.
+        let err = require_handoff_peer_did(&nodid(None, None), "nodid").unwrap_err();
+        assert!(
+            err.starts_with("NEXT handoff to nodid: open admission"),
+            "{err}"
+        );
+        let slim_locator = nodid(Some("slim://127.0.0.1:47357"), Some(A2ABinding::Slim));
+        assert!(require_handoff_peer_did(&slim_locator, "nodid").is_err());
+        let unleased = resolve_handoff_target("ghost", Some("127.0.0.1:9"), &registry).unwrap();
+        assert_eq!(unleased.peer_did, None);
+        let err = require_handoff_peer_did(&unleased, "ghost").unwrap_err();
+        assert!(
+            err.starts_with("NEXT handoff to ghost: open admission"),
+            "{err}"
+        );
+        // A leased DID is pinned; a unicast hop dials no SLIM.
+        let leased = resolve_handoff_target("withdid", None, &registry).unwrap();
+        assert_eq!(leased.peer_did.as_deref(), Some("did:key:zWithDid"));
+        assert!(require_handoff_peer_did(&leased, "withdid").is_ok());
+        let grpc = nodid(Some("http://127.0.0.1:50153"), Some(A2ABinding::Grpc));
+        assert!(!grpc.dials_slim());
+        assert!(require_handoff_peer_did(&grpc, "nodid").is_ok());
+
+        // The hop fails with that message before anything is built or dialled.
+        let prev_tmp = std::env::var_os("SHADI_TMP_DIR");
+        let empty = std::env::temp_dir().join(format!("ab-handoff-empty-{}", uuid::Uuid::new_v4()));
+        std::env::set_var("SHADI_TMP_DIR", &empty);
+        let err = dispatch_peer_handoff("avatar", "ghost", Some("127.0.0.1:9"), "prompt", "reply")
+            .unwrap_err();
+        match prev_tmp {
+            Some(v) => std::env::set_var("SHADI_TMP_DIR", v),
+            None => std::env::remove_var("SHADI_TMP_DIR"),
+        }
+        assert!(
+            err.starts_with("NEXT handoff to ghost: open admission"),
+            "{err}"
+        );
+        drop(open);
+
+        // Closed mode: the allow-list decides, so a missing DID is fine.
+        let _closed = crate::commands::AdmissionEnv::closed("did:key:zMember");
+        assert!(require_handoff_peer_did(&nodid(None, None), "nodid").is_ok());
+        assert!(require_handoff_peer_did(&unleased, "ghost").is_ok());
+
+        drop(_lease);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn listener_admission_is_closed_by_default_and_refuses_bad_values() {
+        use shadi_identity::SlimAdmission;
+        const DID: &str = "did:key:zMember";
+
+        // Closed: the switch unset or blank, whatever SLIM_MEMBER_DIDS says
+        // (the allow-list is required later, when the app is built).
+        for admission in [None, Some(""), Some("  ")] {
+            for members in [None, Some(DID)] {
+                let _env = crate::commands::AdmissionEnv::set(admission, members);
+                assert_eq!(listener_admission(), Ok(SlimAdmission::Closed));
+            }
+        }
+
+        // A bad value stops startup, with or without an allow-list.
+        for bad in ["opne", "closed", "true", "1", "Open1", "yes"] {
+            for members in [None, Some(DID)] {
+                let _env = crate::commands::AdmissionEnv::set(Some(bad), members);
+                let err = listener_admission().unwrap_err();
+                assert!(err.starts_with("SLIM admission error: "), "{bad}: {err}");
+                assert!(err.contains("SHADI_SLIM_ADMISSION must be"), "{bad}: {err}");
+            }
+        }
+
+        // Open + an allow-list: the conflict, which stops startup.
+        let _env = crate::commands::AdmissionEnv::set(Some("open"), Some(DID));
+        let err = listener_admission().unwrap_err();
+        assert!(err.starts_with("SLIM admission error: "), "{err}");
+        assert!(err.contains("contradict"), "{err}");
+        assert!(!err.contains(DID), "{err}");
+    }
+
+    #[test]
+    fn listener_admission_accepts_open_without_an_allow_list() {
+        use shadi_identity::SlimAdmission;
+        for admission in ["open", " OPEN ", "Open"] {
+            let _env = crate::commands::AdmissionEnv::set(Some(admission), None);
+            assert_eq!(
+                listener_admission(),
+                Ok(SlimAdmission::Open),
+                "{admission:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn listener_session_bound_is_derived_from_open_admission_only() {
+        use shadi_identity::SlimAdmission;
+        // The SLIM listener binds its sessions only under open admission. The HTTP,
+        // JSON-RPC and gRPC listeners pass `false` at their own construction site.
+        assert!(!listener_session_bound(SlimAdmission::Closed));
+        assert!(listener_session_bound(SlimAdmission::Open));
+    }
+
+    #[test]
+    fn open_admission_refuses_to_start_without_a_message_gate() {
+        use shadi_identity::SlimAdmission;
+        let _guard = HUMAN_DIDS_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let prev = std::env::var_os("SHADI_MEMBER_HUMAN_DIDS");
+        std::env::remove_var("SHADI_MEMBER_HUMAN_DIDS");
+
+        // The call site's inputs: no --admission-policy, no SHADI_MEMBER_HUMAN_DIDS.
+        let no_humans = allowed_human_dids().len();
+        let err = open_admission_gate_check(SlimAdmission::Open, false, no_humans)
+            .expect_err("open admission with no gate must not start");
+        assert_eq!(err, no_message_gate_refusal());
+        assert!(err.contains("--admission-policy"), "{err}");
+        assert!(err.contains("SHADI_MEMBER_HUMAN_DIDS"), "{err}");
+
+        // Either gate is enough.
+        assert!(open_admission_gate_check(SlimAdmission::Open, true, 0).is_ok());
+        assert!(open_admission_gate_check(SlimAdmission::Open, false, 1).is_ok());
+
+        // Closed admission keeps its existing order: credential_gate decides later.
+        assert!(open_admission_gate_check(SlimAdmission::Closed, false, 0).is_ok());
+
+        match prev {
+            Some(v) => std::env::set_var("SHADI_MEMBER_HUMAN_DIDS", v),
+            None => std::env::remove_var("SHADI_MEMBER_HUMAN_DIDS"),
+        }
+    }
+
+    #[test]
+    fn member_did_count_counts_non_blank_entries() {
+        for (members, count) in [
+            (None, 0),
+            (Some(""), 0),
+            (Some(" , ,"), 0),
+            (Some("did:key:zA"), 1),
+            (Some(" did:key:zA , did:key:zB,,"), 2),
+        ] {
+            let _env = crate::commands::AdmissionEnv::set(None, members);
+            assert_eq!(member_did_count(), count, "{members:?}");
+        }
+    }
+
+    #[test]
+    fn admission_banner_states_the_mode_and_only_a_count() {
+        use shadi_identity::SlimAdmission;
+        assert_eq!(
+            admission_banner(SlimAdmission::Closed, 3),
+            "SLIM admission: closed (SLIM_MEMBER_DIDS allow-list, 3 DIDs)"
+        );
+        assert_eq!(
+            admission_banner(SlimAdmission::Closed, 1),
+            "SLIM admission: closed (SLIM_MEMBER_DIDS allow-list, 1 DID)"
+        );
+        assert_eq!(
+            admission_banner(SlimAdmission::Closed, 0),
+            "SLIM admission: closed (SLIM_MEMBER_DIDS allow-list, 0 DIDs)"
+        );
+        // The count is ignored when open: there is no allow-list to count.
+        let open = "SLIM admission: open (any did:key may connect; the admission gate decides)";
+        assert_eq!(admission_banner(SlimAdmission::Open, 0), open);
+        assert_eq!(admission_banner(SlimAdmission::Open, 5), open);
     }
 
     fn bound_envelope(
@@ -2397,7 +3317,12 @@ test push ... FAILED
 
     #[test]
     fn admit_unsigned_message_parks_auth_required() {
-        match admit_message(&sample_request("plain task").message, None, "t") {
+        match admit_message(
+            &sample_request("plain task").message,
+            None,
+            "t",
+            &SessionPeer::NotBound,
+        ) {
             MessageAdmission::AuthRequired { reason, .. } => {
                 assert!(reason.contains("DID proof required"), "{reason}");
             }
@@ -2425,6 +3350,10 @@ test push ... FAILED
     }
 
     fn silent_handler() -> AgentBridgeRequestHandler {
+        silent_handler_with(false)
+    }
+
+    fn silent_handler_with(session_bound: bool) -> AgentBridgeRequestHandler {
         AgentBridgeRequestHandler::new(
             Arc::new(SilentAdapter(shadi_mas::AgentId("claude-code".to_string()))),
             "claude-code",
@@ -2436,7 +3365,181 @@ test push ... FAILED
             false,
             egress::policy(),
             None,
+            session_bound,
         )
+    }
+
+    /// One `SlimNode` answers both of a listener's questions, and they are
+    /// not the same question: the card it hands a caller names the advertised
+    /// node, while the executor's onward send dials the one it attached to.
+    #[tokio::test]
+    async fn the_listeners_own_card_names_the_advertised_node() {
+        let handler = AgentBridgeRequestHandler::new(
+            Arc::new(SilentAdapter(shadi_mas::AgentId("copilot".to_string()))),
+            "copilot",
+            Some("did:key:zKey"),
+            Some(SlimNode {
+                dial: "127.0.0.1:47660",
+                advertised: "slim.example.org:443",
+            }),
+            None,
+            A2ABinding::Grpc,
+            Arc::new(Notify::new()),
+            false,
+            egress::policy(),
+            None,
+            false,
+        );
+        let card = handler
+            .get_extended_agent_card(
+                &A2AServiceParams::default(),
+                GetExtendedAgentCardRequest { tenant: None },
+            )
+            .await
+            .expect("the listener answers with its card");
+        assert_eq!(
+            card.supported_interfaces[0].url,
+            "slim://slim.example.org:443/agntcy/shadi/zKey-a2a"
+        );
+    }
+
+    #[test]
+    fn task_access_is_refused_only_where_the_listener_is_session_bound() {
+        let err = refuse_task_access(true, "get_task").expect_err("session-bound refuses");
+        assert_eq!(err.code, error_code::UNSUPPORTED_OPERATION);
+        let message = err.to_string();
+        assert!(message.contains("get_task"), "{message}");
+        assert!(message.contains("session-bound"), "{message}");
+        assert!(refuse_task_access(false, "get_task").is_ok());
+    }
+
+    /// Runs one of the four task RPCs against `handler`, as the `Err` it
+    /// produced (the success types are not all `Debug`).
+    async fn task_rpc_error(handler: &AgentBridgeRequestHandler, method: &str) -> Option<A2AError> {
+        let params = A2AServiceParams::default();
+        let id = "no-such-task".to_string();
+        match method {
+            "get_task" => handler
+                .get_task(
+                    &params,
+                    GetTaskRequest {
+                        id,
+                        history_length: None,
+                        tenant: None,
+                    },
+                )
+                .await
+                .err(),
+            "list_tasks" => handler
+                .list_tasks(
+                    &params,
+                    ListTasksRequest {
+                        context_id: None,
+                        status: None,
+                        page_size: None,
+                        page_token: None,
+                        history_length: None,
+                        status_timestamp_after: None,
+                        include_artifacts: None,
+                        tenant: None,
+                    },
+                )
+                .await
+                .err(),
+            "cancel_task" => handler
+                .cancel_task(
+                    &params,
+                    CancelTaskRequest {
+                        id,
+                        metadata: None,
+                        tenant: None,
+                    },
+                )
+                .await
+                .err(),
+            "subscribe_to_task" => handler
+                .subscribe_to_task(&params, SubscribeToTaskRequest { id, tenant: None })
+                .await
+                .err(),
+            other => panic!("not a task RPC: {other}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_bound_handler_refuses_get_task() {
+        let err = task_rpc_error(&silent_handler_with(true), "get_task").await;
+        let err = err.expect("get_task must be refused");
+        assert_eq!(err.code, error_code::UNSUPPORTED_OPERATION);
+        assert!(err.to_string().contains("get_task"), "{err}");
+        assert!(err.to_string().contains("session-bound"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn every_handler_refuses_list_cancel_and_subscribe() {
+        for session_bound in [false, true] {
+            let handler = silent_handler_with(session_bound);
+            for method in ["list_tasks", "cancel_task", "subscribe_to_task"] {
+                let err = task_rpc_error(&handler, method).await;
+                let err = err.unwrap_or_else(|| panic!("{method} must be refused"));
+                assert_eq!(
+                    err.code,
+                    error_code::UNSUPPORTED_OPERATION,
+                    "{method}: {err}"
+                );
+                assert!(err.to_string().contains(method), "{err}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_handler_that_is_not_session_bound_still_delegates_get_task() {
+        // A missing task is the inner handler's task-not-found.
+        let err = task_rpc_error(&silent_handler_with(false), "get_task").await;
+        let err = err.expect("get_task on a missing task must not succeed");
+        assert_eq!(err.code, error_code::TASK_NOT_FOUND, "{err}");
+    }
+
+    #[tokio::test]
+    async fn another_client_can_neither_list_nor_cancel_a_stored_task() {
+        let handler = silent_handler();
+        let params = A2AServiceParams::default();
+        let task = match handler
+            .send_message(&params, sample_request("plain task"))
+            .await
+            .expect("the gate parks rather than erroring")
+        {
+            SendMessageResponse::Task(task) => task,
+            SendMessageResponse::Message(m) => panic!("expected a task, got {m:?}"),
+        };
+
+        let err = task_rpc_error(&handler, "list_tasks").await;
+        let err = err.expect("list_tasks must be refused");
+        assert_eq!(err.code, error_code::UNSUPPORTED_OPERATION);
+        let err = handler
+            .cancel_task(
+                &params,
+                CancelTaskRequest {
+                    id: task.id.clone(),
+                    metadata: None,
+                    tenant: None,
+                },
+            )
+            .await
+            .expect_err("cancel_task must be refused");
+        assert_eq!(err.code, error_code::UNSUPPORTED_OPERATION);
+
+        let fetched = handler
+            .get_task(
+                &params,
+                GetTaskRequest {
+                    id: task.id.clone(),
+                    history_length: None,
+                    tenant: None,
+                },
+            )
+            .await
+            .expect("the task is still stored");
+        assert_eq!(fetched.status.state, TaskState::AuthRequired);
     }
 
     #[tokio::test]
@@ -2561,6 +3664,7 @@ test push ... FAILED
                 false,
                 egress::policy(),
                 None,
+                false,
             )
         }
     }
@@ -2680,6 +3784,7 @@ test push ... FAILED
             false,
             policy,
             None,
+            false,
         );
         let request = sample_request(String::from_utf8(envelope).unwrap());
         let response = handler
@@ -3101,6 +4206,7 @@ test push ... FAILED
         let router = with_agent_card(
             axum::Router::new(),
             "claude-code",
+            None,
             Some("127.0.0.1:47357"),
             "127.0.0.1:4310",
             A2ABinding::HttpJson,
@@ -3131,11 +4237,18 @@ test push ... FAILED
 
         let listen = "127.0.0.1:4310";
         let binding = A2ABinding::Jsonrpc;
-        let card = build_agent_card("claude-code", None, Some(listen), binding);
+        let card = build_agent_card("claude-code", None, None, Some(listen), binding);
 
         // Through with_agent_card, which is what the listener calls, so this
         // fails if the mount is dropped rather than only if the library breaks.
-        let router = with_agent_card(axum::Router::new(), "claude-code", None, listen, binding);
+        let router = with_agent_card(
+            axum::Router::new(),
+            "claude-code",
+            None,
+            None,
+            listen,
+            binding,
+        );
 
         let response = router
             .oneshot(
@@ -3174,7 +4287,12 @@ test push ... FAILED
             text.lines().nth(2).unwrap().to_string()
         };
         let forged = format!("SHADI-DID-PROOF/1\n{}\n{}\ntask", impostor.did(), sig_line);
-        match admit_message(&sample_request(forged).message, None, "t") {
+        match admit_message(
+            &sample_request(forged).message,
+            None,
+            "t",
+            &SessionPeer::NotBound,
+        ) {
             MessageAdmission::Forged { reason } => {
                 assert!(reason.contains("forged DID"), "{reason}");
             }
@@ -3192,7 +4310,12 @@ test push ... FAILED
         let id = shadi_identity::AgentIdentity::generate().unwrap();
         let envelope = shadi_identity::wrap_signed_message(&id, b"real prompt").unwrap();
         let text = String::from_utf8(envelope).unwrap();
-        match admit_message(&sample_request(text).message, None, "t") {
+        match admit_message(
+            &sample_request(text).message,
+            None,
+            "t",
+            &SessionPeer::NotBound,
+        ) {
             MessageAdmission::Proven { did, payload, .. } => {
                 assert_eq!(did, id.did());
                 assert_eq!(payload, "real prompt");
@@ -3231,7 +4354,12 @@ test push ... FAILED
     fn without_a_gate_the_vp_layer_is_stripped_not_prompted() {
         let layered = shadi_identity::wrap_vp("tok~en", b"real prompt").unwrap();
         let (did, text) = signed(&layered);
-        match admit_message(&sample_request(text).message, None, "t") {
+        match admit_message(
+            &sample_request(text).message,
+            None,
+            "t",
+            &SessionPeer::NotBound,
+        ) {
             MessageAdmission::Proven {
                 did: proven,
                 payload,
@@ -3248,7 +4376,12 @@ test push ... FAILED
     #[test]
     fn without_a_gate_a_plain_payload_is_unchanged() {
         let (_, text) = signed(b"real prompt");
-        match admit_message(&sample_request(text).message, None, "t") {
+        match admit_message(
+            &sample_request(text).message,
+            None,
+            "t",
+            &SessionPeer::NotBound,
+        ) {
             MessageAdmission::Proven { payload, .. } => assert_eq!(payload, "real prompt"),
             _ => panic!("honest proof must be admitted"),
         }
@@ -3258,10 +4391,17 @@ test push ... FAILED
     fn a_gate_with_no_presentation_issues_a_challenge() {
         let (_dir, gate) = gate_fixture();
         let (_, text) = signed(b"real prompt");
-        match admit_message(&sample_request(text).message, Some(&gate), "task-7") {
+        match admit_message(
+            &sample_request(text).message,
+            Some(&gate),
+            "task-7",
+            &SessionPeer::NotBound,
+        ) {
             MessageAdmission::AuthRequired {
                 reason,
                 challenge: Some(json),
+                retry_after_secs: None,
+                ..
             } => {
                 assert!(reason.contains("credential required"), "{reason}");
                 let challenge: shadi_credential::Challenge = serde_json::from_str(&json).unwrap();
@@ -3328,7 +4468,7 @@ test push ... FAILED
         let MessageAdmission::AuthRequired {
             challenge: Some(json),
             ..
-        } = admit_message(&msg, Some(&gate), "task-1")
+        } = admit_message(&msg, Some(&gate), "task-1", &SessionPeer::NotBound)
         else {
             panic!("an unpresented message must be challenged");
         };
@@ -3361,7 +4501,12 @@ test push ... FAILED
     #[test]
     fn a_presentation_the_sender_builds_is_admitted_by_the_listener() {
         let (_dir, gate, did, text) = answered_challenge();
-        match admit_message(&sample_request(text).message, Some(&gate), "task-1") {
+        match admit_message(
+            &sample_request(text).message,
+            Some(&gate),
+            "task-1",
+            &SessionPeer::NotBound,
+        ) {
             MessageAdmission::Proven {
                 did: proven,
                 payload,
@@ -3392,11 +4537,129 @@ test push ... FAILED
         let (_dir, gate, _, text) = answered_challenge();
         let msg = sample_request(text).message;
         assert!(matches!(
-            admit_message(&msg, Some(&gate), "task-1"),
+            admit_message(&msg, Some(&gate), "task-1", &SessionPeer::NotBound),
             MessageAdmission::Proven { .. }
         ));
-        let fresh = challenge_of(admit_message(&msg, Some(&gate), "task-1"));
+        let fresh = challenge_of(admit_message(
+            &msg,
+            Some(&gate),
+            "task-1",
+            &SessionPeer::NotBound,
+        ));
         assert_eq!(fresh.task_id, "task-1");
+    }
+
+    #[test]
+    fn a_proof_from_another_peers_session_is_a_relay() {
+        let peer = |did: &str| SessionPeer::Peer(did.to_string());
+        assert!(relayed_reason(&SessionPeer::NotBound, "did:key:zA").is_none());
+        assert!(relayed_reason(&peer("did:key:zA"), "did:key:zA").is_none());
+        let other = relayed_reason(&peer("did:key:zB"), "did:key:zA").unwrap();
+        assert!(
+            other.contains("did:key:zA") && other.contains("did:key:zB"),
+            "{other}"
+        );
+        let unknown = relayed_reason(&SessionPeer::PeerUnknown, "did:key:zA").unwrap();
+        assert!(unknown.contains("no verified peer"), "{unknown}");
+    }
+
+    #[test]
+    fn the_session_peer_is_read_only_where_the_listener_is_session_bound() {
+        let params = |values: &[&str]| -> A2AServiceParams {
+            let values = values.iter().map(|v| v.to_string()).collect();
+            [(
+                shadi_a2a::SLIM_PEER_SUBJECT_METADATA_KEY.to_string(),
+                values,
+            )]
+            .into()
+        };
+        // Unbound: a spoofed key is never read.
+        assert_eq!(
+            SessionPeer::from_service_params(false, &params(&["did:key:zA"])),
+            SessionPeer::NotBound
+        );
+        assert_eq!(
+            SessionPeer::from_service_params(false, &A2AServiceParams::new()),
+            SessionPeer::NotBound
+        );
+        // Bound: the first value, or unknown when absent or empty.
+        assert_eq!(
+            SessionPeer::from_service_params(true, &params(&["did:key:zA"])),
+            SessionPeer::Peer("did:key:zA".to_string())
+        );
+        for missing in [params(&[]), params(&[""]), A2AServiceParams::new()] {
+            assert_eq!(
+                SessionPeer::from_service_params(true, &missing),
+                SessionPeer::PeerUnknown
+            );
+        }
+    }
+
+    #[test]
+    fn a_relayed_message_is_rejected_before_its_nonce_is_spent() {
+        let (_dir, gate, did, text) = answered_challenge();
+        let msg = sample_request(text).message;
+        for relayed in [
+            SessionPeer::PeerUnknown,
+            SessionPeer::Peer("did:key:zMallory".to_string()),
+        ] {
+            match admit_message(&msg, Some(&gate), "task-1", &relayed) {
+                MessageAdmission::Forged { reason } => {
+                    assert!(reason.contains("SLIM session"), "{reason}")
+                }
+                _ => panic!("a relayed message must be rejected"),
+            }
+        }
+        // The nonce survived both relays, so the real peer can still use it.
+        match admit_message(&msg, Some(&gate), "task-1", &SessionPeer::Peer(did.clone())) {
+            MessageAdmission::Proven {
+                did: proven,
+                payload,
+                ..
+            } => {
+                assert_eq!(proven, did);
+                assert_eq!(payload, "real prompt");
+            }
+            MessageAdmission::Forged { reason } => panic!("forged: {reason}"),
+            MessageAdmission::AuthRequired { reason, .. } => panic!("auth required: {reason}"),
+        }
+        // And only once: the real peer's own replay is rechallenged.
+        let replay = admit_message(&msg, Some(&gate), "task-1", &SessionPeer::Peer(did));
+        assert_eq!(challenge_of(replay).task_id, "task-1");
+    }
+
+    #[test]
+    fn an_unbound_listener_admits_as_before_whatever_the_transport_says() {
+        let (_dir, gate, did, text) = answered_challenge();
+        let msg = sample_request(text).message;
+        match admit_message(&msg, Some(&gate), "task-1", &SessionPeer::NotBound) {
+            MessageAdmission::Proven {
+                did: proven,
+                payload,
+                ..
+            } => {
+                assert_eq!(proven, did);
+                assert_eq!(payload, "real prompt");
+            }
+            _ => panic!("an unbound listener must run no relay check"),
+        }
+    }
+
+    #[test]
+    fn a_session_bound_listener_still_asks_an_unsigned_message_for_a_proof() {
+        // The relay check needs a proven DID, so it never masks the earlier gate.
+        let unsigned = sample_request("plain task").message;
+        for peer in [
+            SessionPeer::PeerUnknown,
+            SessionPeer::Peer("did:key:zA".to_string()),
+        ] {
+            match admit_message(&unsigned, None, "t", &peer) {
+                MessageAdmission::AuthRequired { reason, .. } => {
+                    assert!(reason.contains("DID proof required"), "{reason}")
+                }
+                _ => panic!("an unsigned message must still be parked"),
+            }
+        }
     }
 
     #[test]
@@ -3407,9 +4670,143 @@ test push ... FAILED
             &sample_request(text).message,
             Some(&other_gate),
             "task-1",
+            &SessionPeer::NotBound,
         ));
         assert_eq!(fresh.aud, LISTENER_DID);
         assert!(!fresh.nonce.is_empty());
+    }
+
+    /// Fills `gate`'s nonce store at `now`, one challenge each for other peers.
+    fn fill_nonces(gate: &CredentialGate, now: i64) -> Vec<shadi_credential::Challenge> {
+        (0..shadi_credential::nonce::MAX_NONCES)
+            .map(|i| {
+                let did = format!("did:key:zPeer{i}");
+                gate.nonces.issue("other", &did, now).unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_full_nonce_store_parks_a_new_did_until_a_slot_expires() {
+        let (_dir, gate) = gate_fixture();
+        fill_nonces(&gate, 0);
+        match challenge_for(&gate, "task-9", "did:key:zNew", 10) {
+            MessageAdmission::AuthRequired {
+                reason,
+                challenge: None,
+                retry_after_secs: Some(50),
+                ..
+            } => assert!(reason.contains("retry in 50s"), "{reason}"),
+            MessageAdmission::Forged { reason } => {
+                panic!("a busy listener must not reject: {reason}")
+            }
+            _ => panic!("expected a retry-after park"),
+        }
+        let expired = shadi_credential::nonce::NONCE_TTL_SECS + 1;
+        let fresh = challenge_of(challenge_for(&gate, "task-9", "did:key:zNew", expired));
+        assert_eq!(fresh.task_id, "task-9");
+    }
+
+    #[test]
+    fn a_full_nonce_store_parks_an_unpresented_message_with_a_retry_after() {
+        let (_dir, gate) = gate_fixture();
+        fill_nonces(&gate, i64::try_from(now_unix()).unwrap());
+        let (_, text) = signed(b"real prompt");
+        match admit_message(
+            &sample_request(text).message,
+            Some(&gate),
+            "task-1",
+            &SessionPeer::NotBound,
+        ) {
+            MessageAdmission::AuthRequired {
+                reason,
+                challenge: None,
+                retry_after_secs: Some(secs),
+                ..
+            } => {
+                assert!((1..=60).contains(&secs), "{secs}");
+                assert!(reason.contains("listener busy"), "{reason}");
+            }
+            MessageAdmission::Forged { reason } => {
+                panic!("a busy listener must not reject: {reason}")
+            }
+            _ => panic!("expected a retry-after park"),
+        }
+    }
+
+    fn gated_handler(gate: Arc<CredentialGate>) -> AgentBridgeRequestHandler {
+        AgentBridgeRequestHandler::new(
+            Arc::new(SilentAdapter(shadi_mas::AgentId("claude-code".to_string()))),
+            "claude-code",
+            Some(LISTENER_DID),
+            None,
+            Some("127.0.0.1:4311"),
+            A2ABinding::Jsonrpc,
+            Arc::new(Notify::new()),
+            false,
+            egress::policy(),
+            Some(gate),
+            false,
+        )
+    }
+
+    async fn sent_task(handler: &AgentBridgeRequestHandler, req: SendMessageRequest) -> Task {
+        match handler
+            .send_message(&A2AServiceParams::default(), req)
+            .await
+            .expect("a refusal is a task state, not a transport error")
+        {
+            SendMessageResponse::Task(task) => task,
+            SendMessageResponse::Message(m) => panic!("expected a task, got {m:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_busy_listener_parks_a_resumable_task_with_a_retry_after() {
+        let (_dir, gate) = gate_fixture();
+        let gate = Arc::new(gate);
+        let now = i64::try_from(now_unix()).unwrap();
+        let held = fill_nonces(&gate, now);
+        let handler = gated_handler(Arc::clone(&gate));
+        let (_, text) = signed(b"real prompt");
+
+        let task = sent_task(&handler, sample_request(text.clone())).await;
+        assert_eq!(task.status.state, TaskState::AuthRequired);
+        let status = task.status.message.as_ref().expect("a status message");
+        let secs = shadi_a2a::retry_after_from_message(status).expect("a retry-after hint");
+        assert!((1..=60).contains(&secs), "{secs}");
+        assert_eq!(shadi_a2a::challenge_from_message(status), None);
+        let reason = extract_text(status);
+        assert!(reason.contains("retry in"), "{reason}");
+
+        let fetched = handler
+            .get_task(
+                &A2AServiceParams::default(),
+                GetTaskRequest {
+                    id: task.id.clone(),
+                    history_length: None,
+                    tenant: None,
+                },
+            )
+            .await
+            .expect("a parked task must be fetchable");
+        assert_eq!(fetched.status.state, TaskState::AuthRequired);
+
+        // Once a slot frees, the same task re-sent gets a real challenge.
+        gate.nonces
+            .consume(&held[0].nonce, "other", "did:key:zPeer0", now)
+            .unwrap();
+        let mut again = sample_request(text);
+        again.message.task_id = Some(task.id.clone());
+        again.message.context_id = Some(task.context_id.clone());
+        let resumed = sent_task(&handler, again).await;
+        assert_eq!(resumed.id, task.id);
+        assert_eq!(resumed.status.state, TaskState::AuthRequired);
+        let status = resumed.status.message.as_ref().expect("a status message");
+        assert_eq!(shadi_a2a::retry_after_from_message(status), None);
+        let json = shadi_a2a::challenge_from_message(status).expect("a challenge");
+        let challenge: shadi_credential::Challenge = serde_json::from_str(json).unwrap();
+        assert_eq!(challenge.task_id, task.id);
     }
 
     #[test]
@@ -3423,7 +4820,12 @@ test push ... FAILED
             };
             format!("{}{swap}{}", &token[..at], &token[at + 1..])
         });
-        match admit_message(&sample_request(text).message, Some(&gate), "task-1") {
+        match admit_message(
+            &sample_request(text).message,
+            Some(&gate),
+            "task-1",
+            &SessionPeer::NotBound,
+        ) {
             MessageAdmission::Forged { reason } => {
                 assert!(reason.contains("signature"), "{reason}")
             }
@@ -3436,7 +4838,12 @@ test push ... FAILED
         let (_dir, gate) = gate_fixture();
         let (_, text) = signed(b"SHADI-VP/1\nnot-a-field\n\nprompt");
         for gate in [None, Some(&gate)] {
-            match admit_message(&sample_request(text.clone()).message, gate, "t") {
+            match admit_message(
+                &sample_request(text.clone()).message,
+                gate,
+                "t",
+                &SessionPeer::NotBound,
+            ) {
                 MessageAdmission::Forged { reason } => assert!(!reason.is_empty()),
                 _ => panic!("a malformed layer must be rejected"),
             }
@@ -3490,24 +4897,30 @@ test push ... FAILED
 
     #[tokio::test]
     async fn terminal_task_attaches_the_challenge_only_when_given() {
-        async fn status_message(challenge: Option<&str>) -> Message {
+        async fn status_message(challenge: Option<&str>, retry_after: Option<u64>) -> Message {
             let mut stream = terminal_task(
                 "t".into(),
                 "c".into(),
                 TaskState::AuthRequired,
                 "why".into(),
                 challenge,
+                retry_after,
+                None,
             );
             match stream.next().await {
                 Some(Ok(StreamResponse::Task(task))) => task.status.message.unwrap(),
                 _ => panic!("expected one task"),
             }
         }
-        let with = status_message(Some("{\"nonce\":\"n\"}")).await;
+        let with = status_message(Some("{\"nonce\":\"n\"}"), None).await;
         assert_eq!(shadi_a2a::challenge_from_message(&with), Some("{\"nonce\":\"n\"}"));
+        assert_eq!(shadi_a2a::retry_after_from_message(&with), None);
         assert_eq!(extract_text(&with), "why");
-        let without = status_message(None).await;
+        let without = status_message(None, None).await;
         assert_eq!(shadi_a2a::challenge_from_message(&without), None);
+        let busy = status_message(None, Some(50)).await;
+        assert_eq!(shadi_a2a::retry_after_from_message(&busy), Some(50));
+        assert_eq!(shadi_a2a::challenge_from_message(&busy), None);
     }
 
     #[test]
@@ -3529,7 +4942,13 @@ test push ... FAILED
 
     #[test]
     fn build_agent_card_sets_slim_interface_when_endpoint_given() {
-        let card = build_agent_card("copilot", Some("127.0.0.1:47357"), None, A2ABinding::Grpc);
+        let card = build_agent_card(
+            "copilot",
+            None,
+            Some("127.0.0.1:47357"),
+            None,
+            A2ABinding::Grpc,
+        );
         assert_eq!(card.name, "copilot");
         assert_eq!(card.supported_interfaces.len(), 1);
         let iface = &card.supported_interfaces[0];
@@ -3540,7 +4959,7 @@ test push ... FAILED
     #[test]
     fn the_card_names_the_slim_node_without_its_scheme() {
         for endpoint in ["node:47357", "http://node:47357", "https://node:47357/"] {
-            let card = build_agent_card("copilot", Some(endpoint), None, A2ABinding::Grpc);
+            let card = build_agent_card("copilot", None, Some(endpoint), None, A2ABinding::Grpc);
             assert_eq!(
                 card.supported_interfaces[0].url,
                 "slim://node:47357/agntcy/shadi/copilot-a2a",
@@ -3550,14 +4969,112 @@ test push ... FAILED
     }
 
     #[test]
+    fn the_card_names_the_listener_after_its_did() {
+        let card = build_agent_card(
+            "copilot",
+            Some("did:key:zKey"),
+            Some("node:47357"),
+            None,
+            A2ABinding::Grpc,
+        );
+        assert_eq!(
+            card.supported_interfaces[0].url,
+            "slim://node:47357/agntcy/shadi/zKey-a2a"
+        );
+    }
+
+    /// The point of `--slim-advertise`: what the card tells a reader to dial
+    /// is the advertised node, and the loopback address this agent attaches
+    /// to appears nowhere in it.
+    #[test]
+    fn an_advertised_node_replaces_the_dialled_one_in_the_card() {
+        let listeners = ListenerOptions {
+            slim_endpoint: Some("127.0.0.1:47660"),
+            slim_advertise: Some("slim.example.org:443"),
+            a2a_listen: None,
+            a2a_binding: A2ABinding::Grpc,
+            admission_policy: None,
+            verbose: false,
+        };
+        let card = build_agent_card(
+            "copilot",
+            Some("did:key:zKey"),
+            listeners.advertised_slim(),
+            None,
+            A2ABinding::Grpc,
+        );
+        assert_eq!(
+            card.supported_interfaces[0].url,
+            "slim://slim.example.org:443/agntcy/shadi/zKey-a2a"
+        );
+        let card = serde_json::to_string(&card).expect("card serializes");
+        assert!(!card.contains("127.0.0.1"), "{card}");
+    }
+
+    /// The node is the only half that moves: the name stays the agent's DID,
+    /// which reads the same from anywhere.
+    #[test]
+    fn advertising_another_node_keeps_the_did_derived_name() {
+        for (endpoint, advertise) in [
+            (Some("127.0.0.1:47660"), None),
+            (Some("127.0.0.1:47660"), Some("slim.example.org:443")),
+            (Some("127.0.0.1:47660"), Some("https://node-b:47357/")),
+        ] {
+            let listeners = ListenerOptions {
+                slim_endpoint: endpoint,
+                slim_advertise: advertise,
+                a2a_listen: None,
+                a2a_binding: A2ABinding::Grpc,
+                admission_policy: None,
+                verbose: false,
+            };
+            let card = build_agent_card(
+                "copilot",
+                Some("did:key:zKey"),
+                listeners.advertised_slim(),
+                None,
+                A2ABinding::Grpc,
+            );
+            assert!(
+                card.supported_interfaces[0].url.ends_with("/agntcy/shadi/zKey-a2a"),
+                "{advertise:?}: {}",
+                card.supported_interfaces[0].url
+            );
+        }
+    }
+
+    /// Without the flag the two questions still share one answer, so nothing
+    /// an existing run publishes changes.
+    #[test]
+    fn without_the_flag_the_dialled_node_is_the_advertised_one() {
+        let listeners = ListenerOptions {
+            slim_endpoint: Some("127.0.0.1:47660"),
+            slim_advertise: None,
+            a2a_listen: None,
+            a2a_binding: A2ABinding::Grpc,
+            admission_policy: None,
+            verbose: false,
+        };
+        assert_eq!(listeners.advertised_slim(), Some("127.0.0.1:47660"));
+        // And an advertised node never conjures a listener that isn't there,
+        // which `slim_advertisable` refuses at the command line anyway.
+        let none = ListenerOptions {
+            slim_endpoint: None,
+            slim_advertise: Some("slim.example.org:443"),
+            ..listeners
+        };
+        assert_eq!(none.advertised_slim(), None);
+    }
+
+    #[test]
     fn build_agent_card_has_no_interfaces_without_endpoint() {
-        let card = build_agent_card("copilot", None, None, A2ABinding::Grpc);
+        let card = build_agent_card("copilot", None, None, None, A2ABinding::Grpc);
         assert!(card.supported_interfaces.is_empty());
     }
 
     #[test]
     fn build_agent_card_has_no_hardcoded_skills() {
-        let card = build_agent_card("codex", None, None, A2ABinding::Grpc);
+        let card = build_agent_card("codex", None, None, None, A2ABinding::Grpc);
         assert!(card.skills.is_empty());
         let extensions = card.capabilities.extensions.unwrap_or_default();
         assert!(extensions.is_empty(), "no skill given, no discovery extension");
@@ -3567,6 +5084,7 @@ test push ... FAILED
     fn build_agent_card_sets_grpc_interface_when_listen_given() {
         let card = build_agent_card(
             "copilot",
+            None,
             None,
             Some("127.0.0.1:50051"),
             A2ABinding::Grpc,
@@ -3583,6 +5101,7 @@ test push ... FAILED
         let card = build_agent_card(
             "copilot",
             None,
+            None,
             Some("127.0.0.1:8080"),
             A2ABinding::Jsonrpc,
         );
@@ -3595,6 +5114,7 @@ test push ... FAILED
     fn build_agent_card_advertises_https_for_a_non_loopback_listener() {
         let card = build_agent_card(
             "copilot",
+            None,
             None,
             Some("0.0.0.0:8443"),
             A2ABinding::HttpJson,
@@ -3611,6 +5131,7 @@ test push ... FAILED
         let card = agent_card_with(
             &config,
             "copilot",
+            None,
             Some("127.0.0.1:47357"),
             Some("0.0.0.0:8443"),
             A2ABinding::HttpJson,
@@ -3744,5 +5265,504 @@ test push ... FAILED
             None => std::env::remove_var("A2A_TLS_KEY"),
         }
         let _ = fs::remove_dir_all(&tmp);
+    }
+    /// Answers a task with its prompt.
+    #[cfg(not(windows))]
+    struct EchoAdapter(shadi_mas::AgentId);
+
+    #[cfg(not(windows))]
+    impl CliAdapter for EchoAdapter {
+        fn agent_id(&self) -> &shadi_mas::AgentId {
+            &self.0
+        }
+        fn snapshot_context(
+            &self,
+        ) -> Result<agentbridge::ContextPacket, agentbridge::CliAdapterError> {
+            Err(agentbridge::CliAdapterError::Subprocess("not used".into()))
+        }
+        fn inject_context(
+            &self,
+            _: &agentbridge::ContextPacket,
+        ) -> Result<(), agentbridge::CliAdapterError> {
+            Ok(())
+        }
+        fn execute_prompt(&self, prompt: &str) -> Result<String, agentbridge::CliAdapterError> {
+            Ok(format!("{} heard: {prompt}", self.0 .0))
+        }
+    }
+
+    /// A SLIM listener for `agent_id` that echoes its tasks, as `register` runs one,
+    /// including its startup refusal of an open listener with no message gate.
+    #[cfg(not(windows))]
+    fn serve_echo(
+        agent_id: &str,
+        endpoint: &str,
+        admission: shadi_identity::SlimAdmission,
+    ) -> (
+        std::thread::JoinHandle<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        open_admission_gate_check(admission, false, allowed_human_dids().len()).unwrap();
+        let service = Service::new(format!("echo-listener-{agent_id}"));
+        let access = ClientAccess::from_env(Some(agent_id)).unwrap();
+        let connection_id = service.connect(access.client_config(endpoint)).unwrap();
+        let ListenerApp { app, did, .. } =
+            open_listener_app(&service, agent_id, connection_id, admission).unwrap();
+        let server = Arc::new(Server::new_with_shared_rx_and_connection(
+            app.inner(),
+            app.name().as_slim_name(),
+            None,
+            app.notification_receiver(),
+            Some(slim_bindings::get_runtime()),
+        ));
+        let handler = Arc::new(AgentBridgeRequestHandler::new(
+            Arc::new(EchoAdapter(shadi_mas::AgentId(agent_id.to_string()))),
+            agent_id,
+            Some(did.as_str()),
+            Some(SlimNode {
+                dial: endpoint,
+                advertised: endpoint,
+            }),
+            None,
+            A2ABinding::Grpc,
+            Arc::new(Notify::new()),
+            false,
+            egress::policy(),
+            None,
+            listener_session_bound(admission),
+        ));
+        SlimRpcHandler::new(handler).register(server.as_ref());
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            let runtime = TokioRuntimeBuilder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async move {
+                let srv = server.clone();
+                let serving = tokio::spawn(async move { srv.serve().await });
+                let _ = stopped.await;
+                server.shutdown().await;
+                let _ = serving.await;
+            });
+            let _ = service.shutdown();
+        });
+        (thread, stop)
+    }
+
+    /// A listening agent calls out under its own DID while its listener holds
+    /// its name, three times at once (agntcy/shadi#570). Each send is given the
+    /// listener's name, as `delegate` used to pass, to show the adapter keeps
+    /// them apart anyway.
+    ///
+    /// The body runs in a child process: SLIM installs the global tracing
+    /// subscriber the span tests above rely on, and the body sets the env.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_listening_agent_calls_out_while_its_listener_runs() {
+        const CHILD: &str = "AGENTBRIDGE_TEST_570_CHILD";
+        let _guard = super::super::test_env_lock();
+        if !in_child_process("a_listening_agent_calls_out_while_its_listener_runs", CHILD) {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let tls = generate_slim_mtls(dir.path());
+
+        let seed = "shadi-570-test-seed";
+        let did = |id: &str| {
+            shadi_identity::AgentIdentity::derive(seed.as_bytes(), id)
+                .unwrap()
+                .did()
+        };
+        let saved = set_env(&mtls_mesh_env(
+            &tls,
+            dir.path(),
+            seed,
+            None,
+            Some(format!("{},{}", did("caller"), did("callee"))),
+        ));
+        let (node, endpoint) = run_mtls_node(&tls);
+
+        let listeners = [
+            serve_echo("caller", &endpoint, shadi_identity::SlimAdmission::Closed),
+            serve_echo("callee", &endpoint, shadi_identity::SlimAdmission::Closed),
+        ];
+        std::thread::sleep(Duration::from_millis(500));
+
+        // The first three address the callee by its DID (agntcy/shadi#563); the
+        // last by its tool name, as a caller from before #563 does.
+        let sends: Vec<_> = (0..4)
+            .map(|i| {
+                let endpoint = endpoint.clone();
+                let callee = did("callee");
+                let destination = if i < 3 {
+                    agentbridge::member_source::did_slim_name(&callee).unwrap()
+                } else {
+                    "agntcy/shadi/callee-a2a".to_string()
+                };
+                std::thread::spawn(move || {
+                    let adapter = egress::live_adapter(LiveA2ATaskAdapterConfig {
+                        endpoint,
+                        agent_id: "caller".to_string(),
+                        local_name: Some("agntcy/shadi/caller-a2a".to_string()),
+                        peer_agent_id: "callee".to_string(),
+                        destination: Some(destination),
+                        a2a_url: None,
+                        a2a_binding: None,
+                        peer_did: Some(callee),
+                    });
+                    adapter
+                        .dispatch(TaskEnvelope {
+                            task_id: format!("issue-570-{i}"),
+                            pattern: PatternKind::Development,
+                            epoch: Epoch(0),
+                            correlation_id: None,
+                            body: format!("ping {i}").into_bytes(),
+                        })
+                        .map(|()| adapter.dispatches().unwrap().remove(0).response)
+                })
+            })
+            .collect();
+        let replies: Vec<_> = sends.into_iter().map(|send| send.join().unwrap()).collect();
+
+        for (thread, stop) in listeners {
+            let _ = stop.send(());
+            let _ = thread.join();
+        }
+        let _ = node.stop_server(endpoint);
+        let _ = node.shutdown();
+        restore_env(saved);
+
+        for (i, reply) in replies.into_iter().enumerate() {
+            let reply = reply.unwrap_or_else(|err| panic!("send {i} failed: {err}"));
+            assert!(
+                reply.contains(&format!("callee heard: ping {i}")),
+                "{reply}"
+            );
+        }
+    }
+
+    /// Open admission over real SLIM, through the listener `register` runs: no
+    /// allow-list (`SLIM_MEMBER_DIDS` is unset), the human-DID gate its startup
+    /// requires, and a caller it has never been told about. The transport admits
+    /// the caller; its bound message passes the session-bound check and the human
+    /// gate, and the echo proves the task ran.
+    #[cfg(not(windows))]
+    #[test]
+    fn an_open_listener_admits_a_caller_it_has_never_seen() {
+        const CHILD: &str = "AGENTBRIDGE_TEST_OPEN_ADMISSION_CHILD";
+        let _guard = super::super::test_env_lock();
+        if !in_child_process("an_open_listener_admits_a_caller_it_has_never_seen", CHILD) {
+            return;
+        }
+        let reply = with_open_listener("shadi-open-admission-test-seed", |mesh| {
+            let stranger = mesh.agent("stranger");
+            mesh.send_bound("stranger", &stranger, b"ping open")
+        });
+        let reply = reply.unwrap_or_else(|err| {
+            panic!("the open listener refused a caller it has never seen: {err}")
+        });
+        let json = response_json(&reply);
+        assert!(json.contains("callee heard: ping open"), "{json}");
+    }
+
+    /// Open admission binds each message to its SLIM session: a caller the
+    /// transport admitted cannot pass off another agent's signed, bound message.
+    /// The envelope is valid (the agent it names signed it, and its human is
+    /// admitted), so the session binding is the only thing refusing it.
+    #[cfg(not(windows))]
+    #[test]
+    fn an_open_listener_refuses_a_message_relayed_over_another_callers_session() {
+        const CHILD: &str = "AGENTBRIDGE_TEST_OPEN_RELAY_CHILD";
+        let _guard = super::super::test_env_lock();
+        if !in_child_process(
+            "an_open_listener_refuses_a_message_relayed_over_another_callers_session",
+            CHILD,
+        ) {
+            return;
+        }
+        let relayed = with_open_listener("shadi-open-relay-test-seed", |mesh| {
+            let stranger = mesh.agent("stranger");
+            mesh.send_bound("relay", &stranger, b"ping relayed")
+        });
+        let relayed = relayed.unwrap_or_else(|err| panic!("the relayed send failed: {err}"));
+        let a2a::SendMessageResponse::Task(task) = &relayed else {
+            panic!("expected a refused task: {relayed:?}");
+        };
+        assert_eq!(task.status.state, TaskState::Rejected, "{relayed:?}");
+        let json = response_json(&relayed);
+        assert!(json.contains("arrived over the SLIM session of"), "{json}");
+        assert!(!json.contains("callee heard"), "{json}");
+    }
+
+    /// An open SLIM mesh for one test: the env, the node, and `callee` listening
+    /// under open admission with the human-DID gate set to `human`.
+    #[cfg(not(windows))]
+    struct OpenMesh {
+        seed: &'static str,
+        endpoint: String,
+        human: shadi_identity::AgentIdentity,
+    }
+
+    #[cfg(not(windows))]
+    impl OpenMesh {
+        /// The agent `id` derives to under this mesh's seed, as the env derives it.
+        fn agent(&self, id: &str) -> shadi_identity::AgentIdentity {
+            shadi_identity::AgentIdentity::derive(self.seed.as_bytes(), id).unwrap()
+        }
+
+        /// Sends, over a session `sender` opens to `callee`, a message `signer`
+        /// signed carrying `payload` and a binding from this mesh's human.
+        fn send_bound(
+            &self,
+            sender: &str,
+            signer: &shadi_identity::AgentIdentity,
+            payload: &[u8],
+        ) -> Result<a2a::SendMessageResponse, String> {
+            let envelope = bound_envelope(&self.human, signer, "agent", now_unix() + 300, payload);
+            send_text_over_slim(
+                &self.endpoint,
+                sender,
+                &self.agent("callee").did(),
+                String::from_utf8(envelope).unwrap(),
+            )
+        }
+    }
+
+    /// Runs `body` against an open mesh, then tears it down and restores the env.
+    #[cfg(not(windows))]
+    fn with_open_listener<T>(seed: &'static str, body: impl FnOnce(&OpenMesh) -> T) -> T {
+        let dir = tempfile::tempdir().unwrap();
+        let tls = generate_slim_mtls(dir.path());
+        let human = shadi_identity::AgentIdentity::generate().unwrap();
+        let mut env = mtls_mesh_env(&tls, dir.path(), seed, Some("open"), None);
+        for (key, value) in &mut env {
+            if *key == "SHADI_MEMBER_HUMAN_DIDS" {
+                *value = Some(human.did());
+            }
+        }
+        let saved = set_env(&env);
+        let (node, endpoint) = run_mtls_node(&tls);
+        let (listener, stop) = serve_echo("callee", &endpoint, shadi_identity::SlimAdmission::Open);
+        std::thread::sleep(Duration::from_millis(500));
+
+        let mesh = OpenMesh {
+            seed,
+            endpoint: endpoint.clone(),
+            human,
+        };
+        let result = body(&mesh);
+
+        let _ = stop.send(());
+        let _ = listener.join();
+        let _ = node.stop_server(endpoint);
+        let _ = node.shutdown();
+        restore_env(saved);
+        result
+    }
+
+    /// Sends `text` as one A2A message over a SLIM session `agent_id` opens to the
+    /// listener of `peer_did`, pinned to that DID as an open-admission caller is.
+    /// Unlike the live adapter it sends the text as given, so a test chooses whose
+    /// DID-proof envelope rides on whose session.
+    #[cfg(not(windows))]
+    fn send_text_over_slim(
+        endpoint: &str,
+        agent_id: &str,
+        peer_did: &str,
+        text: String,
+    ) -> Result<a2a::SendMessageResponse, String> {
+        use a2a_client::transport::{ServiceParams, Transport};
+
+        let service = Service::new(format!("text-sender-{agent_id}-{}", std::process::id()));
+        let sent = (|| -> Result<a2a::SendMessageResponse, String> {
+            let access = ClientAccess::from_env(Some(agent_id))?;
+            let connection_id = service
+                .connect(access.client_config(endpoint))
+                .map_err(|e| e.to_string())?;
+            let local = Arc::new(parse_name(&format!("agntcy/shadi/{agent_id}-text-sender"))?);
+            let remote = agentbridge::member_source::did_slim_name(peer_did)
+                .ok_or_else(|| format!("{peer_did} has no SLIM name"))?;
+            let remote = Arc::new(parse_name(&remote)?);
+            let auth = shadi_identity::require_did_auth_for_peer(agent_id, peer_did)
+                .map_err(|e| e.to_string())?;
+            let shadi_identity::SlimAuth::Did { did, .. } = &auth else {
+                return Err("an open-admission caller authenticates with its DID".to_string());
+            };
+            let session = agent_secrets::SessionContext::new(agent_id, "text-sender")
+                .with_proven_did(did.clone());
+            let app = shadi_identity::create_app(&service, local.clone(), &auth)
+                .map_err(|e| e.to_string())?;
+            app.subscribe(local, Some(connection_id))
+                .map_err(|e| e.to_string())?;
+            let runtime = TokioRuntimeBuilder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())?;
+            // slim_rpc captures the current runtime handle when the channel is built.
+            let channel = {
+                let _enter = runtime.enter();
+                shadi_a2a::A2AChannelBuilder::new(
+                    app,
+                    remote,
+                    Arc::new(agent_secrets::DidProofVerifier),
+                    session,
+                )
+                .connection_id(connection_id)
+                .build()
+            };
+            let request = a2a::SendMessageRequest {
+                message: shadi_a2a::insert_dest_did(
+                    Message::new(Role::User, vec![Part::text(text)]),
+                    peer_did,
+                ),
+                configuration: None,
+                metadata: None,
+                tenant: None,
+            };
+            runtime
+                .block_on(channel.send_message(&ServiceParams::new(), &request))
+                .map_err(|e| e.to_string())
+        })();
+        let _ = service.shutdown();
+        sent
+    }
+
+    /// The response as JSON, to assert on the text a listener sent back.
+    #[cfg(not(windows))]
+    fn response_json(response: &a2a::SendMessageResponse) -> String {
+        serde_json::to_string(response).unwrap()
+    }
+
+    /// Runs a test body in a child process, which SLIM needs: it installs a global
+    /// tracing subscriber, and these bodies set process-wide env. Returns `true` in
+    /// the child, where the body runs; in the parent it runs the test again as the
+    /// child and returns `false`.
+    #[cfg(not(windows))]
+    fn in_child_process(test: &str, child_var: &str) -> bool {
+        if std::env::var_os(child_var).is_some() {
+            return true;
+        }
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{module}::{test}"), "--nocapture"])
+            .env(child_var, "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "the child run failed: {status}");
+        false
+    }
+
+    /// A fresh directory's mTLS certificates, from `tools/generate_slim_mtls_certs.sh`.
+    #[cfg(not(windows))]
+    fn generate_slim_mtls(dir: &Path) -> PathBuf {
+        let tls = dir.join("shadi-slim-mtls");
+        let script =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/generate_slim_mtls_certs.sh");
+        let generated = std::process::Command::new("bash")
+            .arg(&script)
+            .arg(&tls)
+            .output()
+            .unwrap();
+        assert!(
+            generated.status.success(),
+            "{}",
+            String::from_utf8_lossy(&generated.stderr)
+        );
+        tls
+    }
+
+    /// The env a SLIM mesh test runs under: DID auth, the given admission switch
+    /// and allow-list (`None`: unset), the test certs, and no other gates.
+    #[cfg(not(windows))]
+    fn mtls_mesh_env(
+        tls: &Path,
+        tmp: &Path,
+        seed: &str,
+        admission: Option<&str>,
+        members: Option<String>,
+    ) -> Vec<(&'static str, Option<String>)> {
+        vec![
+            ("SHADI_SLIM_AUTH", Some("did".to_string())),
+            ("SHADI_SLIM_ADMISSION", admission.map(str::to_string)),
+            ("SLIM_HUMAN_SEED", Some(seed.to_string())),
+            ("SLIM_MEMBER_DIDS", members),
+            (
+                "SLIM_TLS_CERT",
+                Some(tls.join("client-avatar.crt").display().to_string()),
+            ),
+            (
+                "SLIM_TLS_KEY",
+                Some(tls.join("client-avatar.key").display().to_string()),
+            ),
+            (
+                "SLIM_TLS_CA",
+                Some(tls.join("ca.crt").display().to_string()),
+            ),
+            ("SHADI_TMP_DIR", Some(tmp.display().to_string())),
+            ("SLIM_AUTH_TOKEN_FILE", None),
+            ("SHADI_MEMBER_HUMAN_DIDS", None),
+        ]
+    }
+
+    /// Sets each variable (`None`: removes it) and returns the previous values,
+    /// for [`restore_env`].
+    #[cfg(not(windows))]
+    fn set_env(
+        vars: &[(&'static str, Option<String>)],
+    ) -> Vec<(&'static str, Option<std::ffi::OsString>)> {
+        let saved = vars
+            .iter()
+            .map(|(key, _)| (*key, std::env::var_os(key)))
+            .collect();
+        for (key, value) in vars {
+            match value {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
+        }
+        saved
+    }
+
+    #[cfg(not(windows))]
+    fn restore_env(saved: Vec<(&'static str, Option<std::ffi::OsString>)>) {
+        for (key, value) in saved {
+            match value {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
+        }
+    }
+
+    /// A SLIM node on a free loopback port, serving mTLS with the certs in `tls`.
+    /// Returns the node and its endpoint.
+    #[cfg(not(windows))]
+    fn run_mtls_node(tls: &Path) -> (Service, String) {
+        let endpoint = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .to_string();
+        let node = Service::new(format!("mtls-node-{}", std::process::id()));
+        let server_config = slim_bindings::ServerConfig {
+            endpoint: endpoint.clone(),
+            tls: slim_bindings::TlsServerConfig {
+                insecure: false,
+                source: slim_bindings::TlsSource::File {
+                    cert: tls.join("server.crt").display().to_string(),
+                    key: tls.join("server.key").display().to_string(),
+                },
+                client_ca: slim_bindings::CaSource::File {
+                    path: tls.join("ca.crt").display().to_string(),
+                },
+                include_system_ca_certs_pool: Some(false),
+                tls_version: Some("tls1.3".to_string()),
+                reload_client_ca_file: Some(false),
+            },
+            ..Default::default()
+        };
+        node.run_server(server_config).unwrap();
+        std::thread::sleep(Duration::from_millis(250));
+        (node, endpoint)
     }
 }

@@ -30,6 +30,14 @@ enum Cmd {
         #[arg(long)]
         tool: String,
 
+        /// The agent's name: its card's and announced workload's name, its SLIM
+        /// name (agntcy/shadi/<NAME>-a2a), the name `delegate --to` reaches it
+        /// by, and, with SLIM_HUMAN_SEED, its DID, so each name is its own
+        /// identity. ASCII letters, digits, '-' and '_', at most 64. Defaults to
+        /// `<record name>-<tool>` with --record, else to --tool.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+
         /// Subprocess command (required for generic-stdio).
         #[arg(long)]
         command: Option<String>,
@@ -55,6 +63,14 @@ enum Cmd {
         /// SLIM_MEMBER_DIDS) — shared secrets are not supported.
         #[arg(long, env = "SLIM_ENDPOINT")]
         slim_endpoint: Option<String>,
+
+        /// SLIM node to advertise in the card and the announced descriptor,
+        /// when callers reach this agent at a different address from the one
+        /// it attaches to (a published container port, an ingress hostname).
+        /// Must carry a port. Defaults to `--slim-endpoint` and never changes
+        /// it: the listener still attaches where that says.
+        #[arg(long, value_name = "ADDR", value_parser = parse_slim_advertise)]
+        slim_advertise: Option<String>,
 
         /// Start an official A2A unicast listener (`host:port`). Loopback may
         /// be plaintext HTTP; any other bind requires A2A_TLS_CERT / A2A_TLS_KEY
@@ -353,6 +369,12 @@ enum Cmd {
         /// Write a machine-readable run report to this path as JSON.
         #[arg(long)]
         report: Option<String>,
+
+        /// dir-runtime to look `slim:<agent-id>` specs up in when they aren't
+        /// listeners on this host (agents announced with
+        /// `register --dir-announce`).
+        #[arg(long, value_name = "ADDR", default_value = agentbridge::member_source::DEFAULT_RUNTIME_ADDR)]
+        runtime: String,
     },
 }
 
@@ -396,6 +418,44 @@ fn parse_http_url(raw: &str) -> Result<String, String> {
         normalized.pop();
     }
     Ok(normalized)
+}
+
+/// `--slim-advertise`: a SLIM node, scheme optional, carrying a port.
+/// `slim_node` passes the authority through as it was given and dir-runtime
+/// discards a `slim://` locator that names no port, so one without a port
+/// would write a plausible-looking card that promotes to nothing.
+fn parse_slim_advertise(raw: &str) -> Result<String, String> {
+    let authority = raw
+        .split_once("://")
+        .map_or(raw, |(_, rest)| rest)
+        .trim_end_matches('/');
+    // `[::1]:47357` carries colons inside the brackets too.
+    let port = match authority.rsplit_once(']') {
+        Some((_, after)) => after.strip_prefix(':'),
+        None => authority.rsplit_once(':').map(|(_, port)| port),
+    };
+    match port {
+        Some(port) if port.parse::<u16>().is_ok_and(|port| port != 0) => Ok(raw.to_string()),
+        Some(_) => Err("must name a port between 1 and 65535".to_string()),
+        None => Err(
+            "must name a port: dir-runtime discards a slim:// locator without one".to_string(),
+        ),
+    }
+}
+
+/// `--slim-advertise` renames the node others dial for a SLIM listener, so it
+/// says nothing without one.
+fn slim_advertisable(
+    slim_endpoint: Option<&str>,
+    slim_advertise: Option<&str>,
+) -> anyhow::Result<()> {
+    if slim_endpoint.is_none() && slim_advertise.is_some() {
+        anyhow::bail!(
+            "--slim-advertise needs --slim-endpoint: it is the node callers reach a SLIM \
+             listener at"
+        );
+    }
+    Ok(())
 }
 
 /// An OASF validator: https, or http on loopback, since a plain-http answer
@@ -461,12 +521,14 @@ fn main() {
     let result = match cli.command {
         Cmd::Register {
             tool,
+            name,
             command,
             args,
             dir_publish,
             dir_server,
             gh_token,
             slim_endpoint,
+            slim_advertise,
             a2a_listen,
             a2a_binding,
             admission_policy,
@@ -533,6 +595,11 @@ fn main() {
             } else {
                 Ok(())
             }
+            .and_then(|()| match name.as_deref() {
+                Some(name) => commands::register::validate_agent_name(name),
+                None => Ok(()),
+            })
+            .and_then(|()| slim_advertisable(slim_endpoint.as_deref(), slim_advertise.as_deref()))
             .and_then(|()| {
                 advertisable(
                     a2a_listen.as_deref(),
@@ -564,27 +631,40 @@ fn main() {
                 )
             })
             .and_then(|source| {
+                let agent_name = commands::register::agent_name(
+                    name.as_deref(),
+                    source.as_ref().map(|source| source.name.as_str()),
+                    &commands::register::profile_id(&tool)?,
+                )?;
                 if let Some(source) = source {
                     card_opts.add_record(&source);
                     if !no_source_record && announce_opts.source_record.is_none() {
                         announce_opts.source_record = Some(source.cid);
                     }
                 }
-                commands::announce::configure(announce_opts)
+                commands::announce::configure(announce_opts)?;
+                Ok(agent_name)
             })
-            .and_then(|()| publishable(dir_publish, &card_opts.skills))
-            .and_then(|()| commands::card::configure(&card_opts))
-            .and_then(|()| {
+            .and_then(|agent_name| {
+                publishable(dir_publish, &card_opts.skills)?;
+                commands::card::configure(&card_opts)?;
+                Ok(agent_name)
+            })
+            .and_then(|agent_name| {
                 commands::register::run(
                     &tool,
+                    &agent_name,
                     command.as_deref(),
                     &args,
-                    slim_endpoint.as_deref(),
-                    a2a_listen.as_deref(),
-                    a2a_binding,
+                    commands::register::ListenerOptions {
+                        slim_endpoint: slim_endpoint.as_deref(),
+                        slim_advertise: slim_advertise.as_deref(),
+                        a2a_listen: a2a_listen.as_deref(),
+                        a2a_binding,
+                        admission_policy: admission_policy.as_deref(),
+                        verbose,
+                    },
                     publish_opts,
-                    admission_policy.as_deref(),
-                    verbose,
                 )
             });
             // Also when configuring the card failed after provisioning.
@@ -663,6 +743,7 @@ fn main() {
             assembly,
             session,
             report,
+            runtime,
         } => commands::coordinate::run(commands::coordinate::Options {
             goal: &goal,
             agent_specs: &agents,
@@ -675,6 +756,7 @@ fn main() {
             assembly,
             session: session.clone(),
             report: report.as_deref(),
+            runtime: &runtime,
         }),
     };
 
@@ -843,6 +925,41 @@ mod tests {
     }
 
     #[test]
+    fn slim_advertise_needs_a_listener_to_rename() {
+        let node = Some("slim.example.org:443");
+        assert!(slim_advertisable(None, node).is_err());
+        assert!(slim_advertisable(Some("127.0.0.1:47660"), node).is_ok());
+        assert!(slim_advertisable(Some("127.0.0.1:47660"), None).is_ok());
+        assert!(slim_advertisable(None, None).is_ok());
+    }
+
+    /// dir-runtime discards a `slim://` locator with no port, so an advertised
+    /// node without one would publish a card that promotes to nothing.
+    #[test]
+    fn slim_advertise_requires_a_port_and_keeps_the_endpoint_as_given() {
+        for ok in [
+            "slim.example.org:443",
+            "https://slim.example.org:443",
+            "https://slim.example.org:443/",
+            "[::1]:47357",
+            "127.0.0.1:47660",
+        ] {
+            assert_eq!(parse_slim_advertise(ok).as_deref(), Ok(ok), "{ok}");
+        }
+        for bad in [
+            "slim.example.org",
+            "https://slim.example.org",
+            "slim.example.org:",
+            "slim.example.org:https",
+            "slim.example.org:0",
+            "[::1]",
+            "",
+        ] {
+            assert!(parse_slim_advertise(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn dir_publish_needs_a_skill() {
         let skill = vec!["software_engineering/code_generation".to_string()];
         assert!(publishable(true, &[]).is_err());
@@ -867,6 +984,23 @@ mod tests {
                 assert_eq!(to, "copilot");
             }
             _ => panic!("expected handoff subcommand"),
+        }
+    }
+
+    #[test]
+    fn parses_register_name() {
+        let cli = Cli::try_parse_from([
+            "agentbridge",
+            "register",
+            "--tool",
+            "claude-code",
+            "--name",
+            "reviewer",
+        ])
+        .expect("parse register --name");
+        match cli.command {
+            Cmd::Register { name, .. } => assert_eq!(name.as_deref(), Some("reviewer")),
+            _ => panic!("expected register subcommand"),
         }
     }
 

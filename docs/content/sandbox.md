@@ -160,7 +160,7 @@ allowances needed for the broker endpoint and, on macOS, local Unix sockets.
 | `--policy FILE` | Load policy settings from a JSON file. |
 | `--profile PROFILE` | Built-in launcher profile (`strict`, `balanced`, `connected`). |
 | `--allow PATH` | Allow read+write under the path. |
-| `--read PATH` | Allow read-only access under the path. |
+| `--read PATH` | Allow read access under the path. It doesn't remove a write that a wider grant gives (see below). |
 | `--write PATH` | Allow write access under the path. |
 | `--deny PATH` | Subtract the path from compiled platform defaults and from allows. |
 | `--net-block` | Block network access. |
@@ -173,10 +173,6 @@ allowances needed for the broker endpoint and, on macOS, local Unix sockets.
 | `--git-snapshot-dir DIR` | Override the default snapshot root at `${SHADI_TMP_DIR:-./.tmp}/git-snapshots`. |
 | `--git-snapshot-untracked` | Include an explicit untracked-file inventory in the artifact. |
 
-!!! note
-
-    `net_allow` is honored by the Python sandbox runner. It injects a `sitecustomize.py` hook that blocks connections outside the allowlist (best-effort; not OS-enforced).
-
 ## Compiled defaults, aliases, and deny
 
 `--allow`, `--read`, and `--write` only add paths. Each OS backend also
@@ -184,6 +180,18 @@ compiles a small read floor so a process can start (dynamic linker, TLS
 trust store, resolver files). That floor is not listed in `--print-policy`.
 `--deny PATH` and a policy-file `deny` array subtract from the floor and
 from caller allows.
+
+Because paths only add, `--read PATH` leaves `PATH` writable when a write
+grant covers it: the `allow: ["."]` every profile gives the directory
+`shadictl` starts in, or an `--allow` / `--write` on a directory above it.
+On macOS the per-user temp directory (`$TMPDIR`, under `/var/folders`) is
+always writable as well, so a directory there stays writable wherever
+`shadictl` starts. `shadictl` warns when any of this happens
+(`warning: --read PATH stays writable`). Landlock has no rule that takes a
+write back for part of a granted tree, so to keep a directory read-only,
+start `shadictl` outside it, keep it out of the temp directory, and don't
+grant write above it. `--deny` doesn't help here: on macOS it removes read
+as well, and on Linux it drops only a whole grant it covers.
 
 ### Compiled read floor
 
@@ -434,6 +442,18 @@ group via `setsid()` in `pre_exec`. When `SandboxedChild::kill()` is called,
 SHADI sends `SIGKILL` to the entire process group using `killpg()`, ensuring
 that any grandchild processes spawned by the agent are also terminated. This
 mirrors the Windows Job-object pattern (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`).
+
+When `shadictl` itself receives `SIGTERM`, `SIGINT`, `SIGHUP`, or `SIGQUIT`, it
+first sends `SIGTERM` to the child's process group and waits up to 10 seconds,
+so the agent can clean up (for example, `agentbridge register --record` removes
+its config root). If the child, or any process it left in its process group, is
+still running after that, or a second signal arrives, the group gets `SIGKILL`.
+`shadictl` exits with the child's own status. When `shadictl` is PID 1 in a
+container, the processes the child leaves behind become its children, and it
+reaps them as they exit, so their zombies don't hold up the stop. The child is
+in its own session,
+so a Ctrl-C in the terminal reaches it only this way. On Windows the child is
+killed at once.
 
 ### Mach IPC hardening (macOS)
 

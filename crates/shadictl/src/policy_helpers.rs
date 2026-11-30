@@ -11,7 +11,7 @@ pub(crate) fn format_policy(
 }
 
 /// Map this binary's `Cli` and `PolicyFile` onto the layering rules in
-/// `shadi_sandbox::resolve`, which the desktop app resolves policy with too.
+/// `shadi_sandbox::resolve`.
 pub(crate) fn resolve_policy(cli: &Cli, file_policy: &PolicyFile) -> Result<ResolvedPolicy, String> {
     let overrides = PolicyOverrides {
         profile: cli.profile.map(|profile| match profile {
@@ -42,8 +42,23 @@ pub(crate) fn resolve_policy(cli: &Cli, file_policy: &PolicyFile) -> Result<Reso
     shadi_sandbox::resolve_policy(&overrides, &file_values)
 }
 
+/// One warning per `--read` path the policy still lets the program write.
+pub(crate) fn writable_read_warnings(policy: &SandboxPolicy, reads: &[PathBuf]) -> Vec<String> {
+    shadi_sandbox::writable_read_paths(policy, reads)
+        .into_iter()
+        .map(|(read, grant)| {
+            format!(
+                "warning: --read {} stays writable: {} is granted write \
+                 (start shadictl outside it, or drop that grant)",
+                read.display(),
+                grant.display()
+            )
+        })
+        .collect()
+}
+
 pub(crate) fn profile_defaults(profile: Option<LauncherProfile>) -> PolicyFile {
-    // The sandbox axes live in shadi_sandbox so the desktop panel gets the same
+    // The sandbox axes live in shadi_sandbox so other callers get the same
     // profiles without restating them; everything below them is empty in every
     // profile and stays here with the rest of the policy-file schema.
     let defaults = match profile.unwrap_or(LauncherProfile::Balanced) {

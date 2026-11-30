@@ -50,9 +50,7 @@ jobs:
             echo "workspace=true" >>"$GITHUB_OUTPUT"; exit 0
           fi
           echo "Changed files:"; printf '%s\n' "$changed" | sed 's/^/  /'
-          # apps/shadi_desktop is its own workspace and is excluded from every
-          # build here, so a desktop-only change cannot affect these jobs.
-          if printf '%s\n' "$changed" | grep -qvE '(^docs/|\.md$|^LICENSE$|^CODEOWNERS$|^\.gitignore$|^apps/shadi_desktop/|^\.github/ISSUE_TEMPLATE/)'; then
+          if printf '%s\n' "$changed" | grep -qvE '(^docs/|\.md$|^LICENSE$|^CODEOWNERS$|^\.gitignore$|^\.github/ISSUE_TEMPLATE/)'; then
             echo "workspace=true" >>"$GITHUB_OUTPUT"
           else
             echo "workspace=false" >>"$GITHUB_OUTPUT"
@@ -83,15 +81,13 @@ jobs:
             runner: windows-2025
             target: x86_64-pc-windows-msvc
     name: ${{ matrix.name }}
-    env:
-      PYO3_PYTHON: python
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Rust
         if: needs.changes.outputs.workspace == 'true'
-        uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: 1.99.0
           targets: ${{ matrix.target }}
@@ -104,7 +100,7 @@ jobs:
 
       - name: Restore Rust cache
         if: needs.changes.outputs.workspace == 'true'
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
           # Only main writes the cache. PRs still restore from it; letting each

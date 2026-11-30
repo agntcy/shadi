@@ -10,7 +10,6 @@
   "semanticCommitType": "chore",
   "enabledManagers": [
     "cargo",
-    "npm",
     "github-actions",
     "rust-toolchain"
   ],
@@ -85,6 +84,13 @@
         "github-actions"
       ],
       "groupName": "github actions"
+    },
+    {
+      "description": "The workflow toolchain pins and rust-toolchain.toml must move together, or CI installs one version and cargo runs another. Last, so it overrides the groups above.",
+      "matchPackageNames": [
+        "rust"
+      ],
+      "groupName": "toolchains"
     }
   ]
 }

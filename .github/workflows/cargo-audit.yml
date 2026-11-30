@@ -34,13 +34,12 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install cargo-audit
-        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
+        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2
         with:
           tool: cargo-audit
 
       # Vulnerabilities fail the job. Unmaintained, unsound and yanked crates
-      # are reported but do not, because the ones we carry come in through
-      # Tauri's GTK3 bindings and have no upstream replacement to move to.
+      # are reported but do not fail it.
       #
       # `cargo audit` leaves its detail in the log, so a red check says only
       # "Audit fail" until someone opens the run. The report step turns each
