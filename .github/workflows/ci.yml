@@ -92,7 +92,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install just
         if: runner.os == 'Windows' && needs.changes.outputs.workspace == 'true'
-        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
         with:
           tool: just
       - name: Set OpenSSL env vars (Windows)
@@ -152,7 +152,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y pkg-config nettle-dev libssl-dev
       - name: Install just
         if: needs.changes.outputs.workspace == 'true'
-        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
         with:
           tool: just
       # No `-D warnings`: the workspace still carries warn-level lints. This
