@@ -5,15 +5,16 @@ use shadi_mas::{
 
 /// The adapter config for the request to `owner`'s intake service.
 ///
-/// It names no peer DID (the owner is addressed by name), so under open
-/// admission there is nothing to pin and this refuses before anything is
-/// dialled.
+/// `owner_did` is sealed into the signed request as its audience. Without it
+/// the owner is addressed by name only, so under open admission there is
+/// nothing to pin and this refuses before anything is dialled.
 fn owner_config(
     owner: &str,
     agent_id: &str,
     endpoint: &str,
+    owner_did: Option<&str>,
 ) -> anyhow::Result<LiveA2ATaskAdapterConfig> {
-    shadi_mas::experiments::require_peer_did_when_open(None, "request-invite")
+    shadi_mas::experiments::require_peer_did_when_open(owner_did, "request-invite")
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(LiveA2ATaskAdapterConfig {
         endpoint: endpoint.to_string(),
@@ -23,7 +24,7 @@ fn owner_config(
         destination: Some(owner_service_name(owner)),
         a2a_url: None,
         a2a_binding: None,
-        peer_did: None,
+        peer_did: owner_did.map(str::to_string),
     })
 }
 
@@ -39,8 +40,9 @@ pub fn run(
     invitee_did: &str,
     agent_id: &str,
     endpoint: &str,
+    owner_did: Option<&str>,
 ) -> anyhow::Result<()> {
-    let config = owner_config(owner, agent_id, endpoint)?;
+    let config = owner_config(owner, agent_id, endpoint, owner_did)?;
     let adapter = super::egress::live_adapter(config);
 
     let task_id = uuid::Uuid::new_v4().to_string();
@@ -71,9 +73,9 @@ mod tests {
     fn request_invite_needs_a_peer_did_under_open_admission() {
         {
             let _env = crate::commands::AdmissionEnv::open();
-            let err = owner_config("owner", "avatar", "127.0.0.1:47357")
-                .expect_err("open admission needs a peer DID");
-            let err = err.to_string();
+            let err = owner_config("owner", "avatar", "127.0.0.1:47357", None)
+                .expect_err("open admission needs a peer DID")
+                .to_string();
             assert!(err.starts_with("request-invite: open admission"), "{err}");
             assert!(err.contains("did:key"), "{err}");
             // `run` stops there, before it builds an adapter or dials.
@@ -84,15 +86,38 @@ mod tests {
                 "did:key:zBob",
                 "avatar",
                 "127.0.0.1:1",
+                None,
             )
             .expect_err("run refuses")
             .to_string();
             assert!(err.starts_with("request-invite: open admission"), "{err}");
+
+            let config = owner_config("owner", "avatar", "127.0.0.1:47357", Some("did:key:zOwner"))
+                .expect("a did:key owner satisfies open admission");
+            assert_eq!(config.peer_did.as_deref(), Some("did:key:zOwner"));
         }
+    }
+
+    #[test]
+    fn owner_did_seals_into_peer_did_when_given() {
         let _env = crate::commands::AdmissionEnv::closed("did:key:zMember");
-        let config = owner_config("owner", "avatar", "127.0.0.1:47357").expect("closed");
-        assert_eq!(config.peer_agent_id, "owner");
-        assert_eq!(config.destination, Some(owner_service_name("owner")));
+        let config = owner_config(
+            "avatar",
+            "copilot",
+            "127.0.0.1:47357",
+            Some("did:key:zOwner"),
+        )
+        .expect("closed admission");
+        assert_eq!(config.peer_agent_id, "avatar");
+        assert_eq!(config.destination, Some(owner_service_name("avatar")));
+        assert_eq!(config.peer_did.as_deref(), Some("did:key:zOwner"));
+    }
+
+    #[test]
+    fn missing_owner_did_leaves_peer_did_none() {
+        let _env = crate::commands::AdmissionEnv::closed("did:key:zMember");
+        let config =
+            owner_config("avatar", "copilot", "127.0.0.1:47357", None).expect("closed admission");
         assert_eq!(config.peer_did, None);
     }
 }
