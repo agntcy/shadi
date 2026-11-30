@@ -6,9 +6,10 @@
 //! Without `SHADI_KEYRING_PASSWORD_FILE` the store is unavailable, like the
 //! no-op store, whatever else is set. With it set, a relative
 //! `SHADI_KEYRING_PATH`, `SHADI_KEYRING_PASSWORD_FILE` or `HOME` is a
-//! misconfiguration: unavailable, and every operation fails.
+//! misconfiguration, and so is neither `HOME` nor `SHADI_KEYRING_PATH` being
+//! set: unavailable, and every operation fails.
 //! Only a store built to create the keyring (key provisioning) writes one that
-//! does not exist yet.
+//! does not exist yet, and only `put` does.
 //!
 //! SQLite's file locks order writers across processes. Readers open the file
 //! read-only, except to roll back a write that was interrupted, so they work
@@ -48,13 +49,34 @@ const NEW_ATTEMPTS: usize = 100;
 /// Misconfigurations already reported, so each is printed once per process.
 static WARNED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Prints `message` to stderr unless this process already has.
+fn warn_once(message: &str) {
+    let mut warned = WARNED.lock().unwrap_or_else(|e| e.into_inner());
+    if !warned.iter().any(|w| w == message) {
+        eprintln!("{message}");
+        warned.push(message.to_owned());
+    }
+}
+
+/// How a keyring operation uses the file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    /// Opens the keyring read-only.
+    Read,
+    /// Opens the keyring read-write; a missing keyring is not found.
+    Write,
+    /// Like `Write`, but a creating store builds a missing keyring first.
+    Create,
+}
+
 /// How the environment configures the keyring file store, for reporting.
 #[derive(Debug, PartialEq, Eq)]
 pub enum KeyringConfig {
     /// `SHADI_KEYRING_PASSWORD_FILE` is unset: the store is off, like the
     /// no-op store.
     NotConfigured,
-    /// A path variable is relative, so every operation fails.
+    /// A path variable is relative, or neither `HOME` nor
+    /// `SHADI_KEYRING_PATH` is set, so every operation fails.
     Misconfigured,
     Configured {
         keyring: PathBuf,
@@ -94,18 +116,12 @@ impl KeyringFileStore {
     }
 
     fn from_vars(var: impl Fn(&str) -> Option<OsString>, create: bool) -> Self {
-        let abs = |name: &str| {
-            match var(name).filter(|v| !v.is_empty()).map(PathBuf::from) {
-                Some(p) if !p.is_absolute() => {
-                    let mut warned = WARNED.lock().unwrap_or_else(|e| e.into_inner());
-                    if !warned.iter().any(|w| w == name) {
-                        eprintln!("{name} must be an absolute path");
-                        warned.push(name.to_owned());
-                    }
-                    Err(())
-                }
-                p => Ok(p),
+        let abs = |name: &str| match var(name).filter(|v| !v.is_empty()).map(PathBuf::from) {
+            Some(p) if !p.is_absolute() => {
+                warn_once(&format!("{name} must be an absolute path"));
+                Err(())
             }
+            p => Ok(p),
         };
         let config = (|| {
             // The password file decides whether the store is on at all, so it
@@ -118,7 +134,12 @@ impl KeyringFileStore {
                 // Outside the paths the sandbox grants to children.
                 None => match abs("HOME")? {
                     Some(h) => h.join(".shadi/keyring/agent_secrets.db"),
-                    None => return Ok(None),
+                    // The store is on, so a keyring it cannot locate is a
+                    // misconfiguration, not an off switch.
+                    None => {
+                        warn_once("HOME or SHADI_KEYRING_PATH must be set");
+                        return Err(());
+                    }
                 },
             };
             Ok(Some((path, password_file)))
@@ -142,13 +163,20 @@ impl KeyringFileStore {
     /// The password, without the line ending after it. SQLCipher takes the
     /// passphrase as text.
     fn password(file: &Path) -> SecretResult<Zeroizing<String>> {
-        let raw = Zeroizing::new(std::fs::read(file).map_err(|_| SecretError::StorageFailure)?);
+        let raw = Zeroizing::new(std::fs::read(file).map_err(|err| {
+            eprintln!(
+                "cannot read keyring password file {}: {err}",
+                file.display()
+            );
+            SecretError::StorageFailure
+        })?);
         let Ok(text) = std::str::from_utf8(&raw) else {
             eprintln!("keyring password file is not UTF-8: {}", file.display());
             return Err(SecretError::StorageFailure);
         };
         let text = text.trim_end_matches(['\n', '\r']);
         if text.is_empty() {
+            eprintln!("keyring password file is empty: {}", file.display());
             return Err(SecretError::StorageFailure);
         }
         if text.contains('\0') {
@@ -161,11 +189,12 @@ impl KeyringFileStore {
         Ok(Zeroizing::new(text.to_owned()))
     }
 
-    /// Runs `f` on the unlocked keyring. A `write` opens it read-write; only a
-    /// creating store writes a keyring that does not exist yet.
+    /// Runs `f` on the unlocked keyring. `Write` and `Create` open it
+    /// read-write; only `Create` on a creating store writes a keyring that
+    /// does not exist yet.
     fn with_db<T>(
         &self,
-        write: bool,
+        access: Access,
         f: impl Fn(&Connection) -> rusqlite::Result<T>,
     ) -> SecretResult<T> {
         let (path, password_file) = match &self.config {
@@ -176,7 +205,7 @@ impl KeyringFileStore {
         let password = Self::password(password_file)?;
         let meta = match stat(path)? {
             Some(meta) => meta,
-            None if write && self.create => {
+            None if access == Access::Create && self.create => {
                 create(path, &password, self.lock_timeout)?;
                 stat(path)?.ok_or(SecretError::StoreNotFound)?
             }
@@ -205,12 +234,32 @@ impl KeyringFileStore {
             }
             f(&conn).map(Ok)
         };
-        match run(write) {
-            // Only a read-write connection can roll back an interrupted write.
-            Err(err) if !write && interrupted(&err) => run(true),
-            result => result,
-        }
-        .unwrap_or_else(|err| Err(failure(err, path, meta.len())))
+        retrying_interrupted(access != Access::Read, run)
+            .unwrap_or_else(|err| Err(failure(err, path, meta.len())))
+    }
+}
+
+/// Runs `run(write)`. A read that finds an interrupted write is retried
+/// read-write, the only way to roll it back. If that can't even open the file
+/// (a read-only mount or a 0400 keyring), the read's error is the one worth
+/// reporting, not the open failure.
+fn retrying_interrupted<T>(
+    write: bool,
+    run: impl Fn(bool) -> rusqlite::Result<T>,
+) -> rusqlite::Result<T> {
+    match run(write) {
+        Err(err) if !write && interrupted(&err) => match run(true) {
+            Err(rw_err)
+                if matches!(
+                    rw_err.sqlite_error_code(),
+                    Some(ErrorCode::CannotOpen | ErrorCode::ReadOnly)
+                ) =>
+            {
+                Err(err)
+            }
+            other => other,
+        },
+        result => result,
     }
 }
 
@@ -344,6 +393,11 @@ fn failure(err: rusqlite::Error, path: &Path, len: u64) -> SecretError {
         return SecretError::StoreNotFound;
     }
     match err.sqlite_error_code() {
+        // Removed between the stat and the open.
+        Some(ErrorCode::CannotOpen) if matches!(stat(path), Ok(None)) => {
+            eprintln!("keyring not found: {}", path.display());
+            SecretError::StoreNotFound
+        }
         Some(ErrorCode::NotADatabase) if len.is_multiple_of(PAGE_SIZE) => {
             eprintln!(
                 "keyring cannot be decrypted: wrong password or damaged file: {}; check the \
@@ -381,7 +435,7 @@ fn check(key: &str) -> SecretResult<()> {
 impl SecretStore for KeyringFileStore {
     fn put(&self, key: &str, secret: &[u8]) -> SecretResult<()> {
         check(key)?;
-        self.with_db(true, |db| {
+        self.with_db(Access::Create, |db| {
             db.execute(
                 "INSERT INTO secrets (name, value) VALUES (?1, ?2) \
                  ON CONFLICT (name) DO UPDATE SET value = excluded.value",
@@ -393,7 +447,7 @@ impl SecretStore for KeyringFileStore {
 
     fn get(&self, key: &str) -> SecretResult<SecretBytes> {
         check(key)?;
-        self.with_db(false, |db| {
+        self.with_db(Access::Read, |db| {
             db.query_row("SELECT value FROM secrets WHERE name = ?1", [key], |row| {
                 row.get::<_, Vec<u8>>(0)
             })
@@ -405,14 +459,14 @@ impl SecretStore for KeyringFileStore {
 
     fn delete(&self, key: &str) -> SecretResult<()> {
         check(key)?;
-        let deleted = self.with_db(true, |db| {
+        let deleted = self.with_db(Access::Write, |db| {
             db.execute("DELETE FROM secrets WHERE name = ?1", [key])
         })?;
         (deleted > 0).then_some(()).ok_or(SecretError::InvalidInput)
     }
 
     fn list_keys(&self) -> SecretResult<Vec<String>> {
-        self.with_db(false, |db| {
+        self.with_db(Access::Read, |db| {
             db.prepare("SELECT name FROM secrets ORDER BY name")?
                 .query_map([], |row| row.get(0))?
                 .collect()
@@ -668,7 +722,19 @@ mod tests {
             ])),
             Path::new("/k")
         );
-        assert!(vars(&[pw]).config.unwrap().is_none());
+        // The store is on but has nowhere to keep the keyring: misconfigured,
+        // not off.
+        let homeless = vars(&[pw]);
+        assert_eq!(homeless.describe(), KeyringConfig::Misconfigured);
+        assert!(!homeless.is_available());
+        assert!(matches!(
+            homeless.get("k"),
+            Err(SecretError::StorageFailure)
+        ));
+        assert!(matches!(
+            vars(&[pw, ("HOME", "")]).describe(),
+            KeyringConfig::Misconfigured
+        ));
 
         // A relative HOME or keyring path matters only once the store is on:
         // without a password file it is NotSupported, not StorageFailure.
@@ -710,6 +776,8 @@ mod tests {
             vec![pw, ("HOME", "h")],
             vec![pw, ("SHADI_KEYRING_PATH", "k")],
             vec![("SHADI_KEYRING_PASSWORD_FILE", "pw"), ("HOME", "/h")],
+            // Nowhere to keep the keyring.
+            vec![pw],
         ] {
             let s = KeyringFileStore::from_vars(
                 |n| {
@@ -742,6 +810,111 @@ mod tests {
 
         creating.put("k", b"v").unwrap();
         assert_eq!(value(&s, "k"), b"v");
+    }
+
+    /// Only `put` provisions a keyring: removing a key from a keyring that
+    /// does not exist must not leave an empty one behind.
+    #[test]
+    fn delete_does_not_create_a_missing_keyring() {
+        let dir = tempfile::tempdir().unwrap();
+        let creating = store(dir.path());
+        assert!(matches!(
+            creating.delete("k"),
+            Err(SecretError::StoreNotFound)
+        ));
+        assert!(!dir.path().join("data").exists());
+        assert!(!keyring(dir.path()).exists());
+
+        creating.put("k", b"v").unwrap();
+        creating.delete("k").unwrap();
+        assert!(matches!(
+            creating.delete("k"),
+            Err(SecretError::InvalidInput)
+        ));
+    }
+
+    /// A keyring removed between the stat and the open is not found, not a
+    /// storage failure.
+    #[test]
+    fn a_keyring_removed_before_the_open_is_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = keyring(dir.path());
+        let cannot_open =
+            || rusqlite::Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_CANTOPEN), None);
+        assert!(matches!(
+            failure(cannot_open(), &path, 4096),
+            SecretError::StoreNotFound
+        ));
+
+        // Still there: the file itself can't be opened.
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"").unwrap();
+        assert!(matches!(
+            failure(cannot_open(), &path, 4096),
+            SecretError::StorageFailure
+        ));
+    }
+
+    /// A hot journal on a keyring that can't be opened read-write keeps the
+    /// read's error, which `failure` words as an interrupted write.
+    #[test]
+    fn a_read_only_keyring_with_a_hot_journal_reports_the_interrupted_write() {
+        let rollback =
+            || rusqlite::Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_READONLY_ROLLBACK), None);
+        let cannot_open =
+            || rusqlite::Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_CANTOPEN), None);
+        let read_only =
+            || rusqlite::Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_READONLY), None);
+        // A read that hits the hot journal, then a read-write retry that
+        // gives `retry`.
+        let read_then = |retry: rusqlite::Result<()>| {
+            let calls = std::cell::RefCell::new(Vec::new());
+            let retry = std::cell::RefCell::new(Some(retry));
+            let result = retrying_interrupted(false, |write| {
+                calls.borrow_mut().push(write);
+                if write {
+                    retry.borrow_mut().take().unwrap()
+                } else {
+                    Err(rollback())
+                }
+            });
+            assert_eq!(*calls.borrow(), [false, true]);
+            result
+        };
+
+        // The read-write retry can't open the file: the read's error stays.
+        assert!(interrupted(&read_then(Err(cannot_open())).unwrap_err()));
+        assert!(interrupted(&read_then(Err(read_only())).unwrap_err()));
+
+        // A retry that works is the result.
+        read_then(Ok(())).unwrap();
+
+        // Any other retry failure is reported as it is.
+        let err = read_then(Err(rusqlite::Error::SqliteFailure(
+            ffi::Error::new(ffi::SQLITE_BUSY),
+            None,
+        )))
+        .unwrap_err();
+        assert!(!interrupted(&err));
+        assert_eq!(err.sqlite_error_code(), Some(ErrorCode::DatabaseBusy));
+
+        // A write is never retried, and other read errors are not either.
+        let writes = std::cell::Cell::new(0);
+        let err = retrying_interrupted::<()>(true, |_| {
+            writes.set(writes.get() + 1);
+            Err(rollback())
+        })
+        .unwrap_err();
+        assert!(interrupted(&err));
+        assert_eq!(writes.get(), 1);
+        let reads = std::cell::Cell::new(0);
+        let err = retrying_interrupted::<()>(false, |_| {
+            reads.set(reads.get() + 1);
+            Err(cannot_open())
+        })
+        .unwrap_err();
+        assert!(!interrupted(&err));
+        assert_eq!(reads.get(), 1);
     }
 
     #[test]

@@ -139,7 +139,7 @@ headless and in containers. Without that variable the store is unavailable.
   Compatibility profile grants (`~/.config`, `~/.local`, `~/.cache`).
 - Relative paths are rejected, so the keyring can't land in a granted working
   directory by accident.
-- Only key provisioning (`shadictl derive-agent-identity` and
+- Only key provisioning (`shadictl put-key`, `derive-agent-identity` and
   `derive-agent-did`) creates a keyring; everything else fails with
   `StoreNotFound` until it exists.
 - SQLCipher checks the password on every open, also for a keyring with no

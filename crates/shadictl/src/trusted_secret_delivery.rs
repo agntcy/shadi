@@ -215,7 +215,7 @@ impl PendingTrustedSecretDelivery {
 
                 let secret = store
                     .get(key)
-                    .map_err(|_| format!("keychain lookup failed for {}", key))?;
+                    .map_err(|err| lookup_failure(format!("keychain lookup failed for {}", key), &err))?;
                 let broker = prepare_secret_broker(
                     command,
                     name,
@@ -257,7 +257,7 @@ impl PendingTrustedSecretDelivery {
 
                 let secret = store
                     .get(&rule.key)
-                    .map_err(|_| format!("keychain lookup failed for {}", rule.key))?;
+                    .map_err(|err| lookup_failure(format!("keychain lookup failed for {}", rule.key), &err))?;
                 let allowed_children = rule
                     .children
                     .iter()
@@ -337,7 +337,7 @@ impl PendingTrustedSecretDelivery {
 
                 let secret = store
                     .get(key)
-                    .map_err(|_| format!("keychain lookup failed for {}", key))?;
+                    .map_err(|err| lookup_failure(format!("keychain lookup failed for {}", key), &err))?;
                 let read_handle = prepare_secret_handle(secret)?;
                 command.env(fd_env, (read_handle as usize).to_string());
                 inherited_handles.push((read_handle as usize).to_string());

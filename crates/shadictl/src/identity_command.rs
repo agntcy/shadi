@@ -147,7 +147,7 @@ pub(crate) fn run_get_secret(args: GetSecretArgs) -> Result<(), String> {
     let store = default_secret_store();
     let secret = store
         .get(&args.key)
-        .map_err(|_| format!("keychain lookup failed for {}", args.key))?;
+        .map_err(|err| lookup_failure(format!("keychain lookup failed for {}", args.key), &err))?;
     let value = secret.expose(|bytes| bytes.to_vec());
     let value = secret_bytes_to_utf8(&value)?;
     println!("{}", value);
@@ -187,7 +187,7 @@ pub(crate) fn run_delete_secret(args: DeleteSecretArgs) -> Result<(), String> {
     let store = default_secret_store();
     store
         .delete(&args.key)
-        .map_err(|_| format!("keychain delete failed for {}", args.key))?;
+        .map_err(|err| lookup_failure(format!("keychain delete failed for {}", args.key), &err))?;
     // The key name is not secret — --list-keychain prints every one of them —
     // but CodeQL treats an argument reaching stdout as cleartext logging, and
     // the caller just typed this key, so naming it back adds little.
@@ -265,7 +265,7 @@ pub(crate) fn run_derive_agent_identity(args: DeriveAgentIdentityArgs) -> Result
             let store = default_secret_store();
             let secret = store
                 .get(key)
-                .map_err(|_| format!("keychain lookup failed for {}", key))?;
+                .map_err(|err| lookup_failure(format!("keychain lookup failed for {}", key), &err))?;
             Some(secret_bytes_to_utf8(&secret.expose(|bytes| bytes.to_vec()))?)
         }
         None => None,
@@ -351,7 +351,7 @@ pub(crate) fn run_verify_agent_identity(args: VerifyAgentIdentityArgs) -> Result
     let store = default_secret_store();
     let stored_public_b64 = store
         .get(&public_key_name)
-        .map_err(|_| format!("keychain lookup failed for {}", public_key_name))?
+        .map_err(|err| lookup_failure(format!("keychain lookup failed for {}", public_key_name), &err))?
         .expose(|bytes| bytes.to_vec());
     let stored_public_b64 = secret_bytes_to_utf8(&stored_public_b64)?;
     let stored_public_key = base64::engine::general_purpose::STANDARD
@@ -364,7 +364,7 @@ pub(crate) fn run_verify_agent_identity(args: VerifyAgentIdentityArgs) -> Result
 
     let stored_did = store
         .get(&did_key_name)
-        .map_err(|_| format!("keychain lookup failed for {}", did_key_name))?
+        .map_err(|err| lookup_failure(format!("keychain lookup failed for {}", did_key_name), &err))?
         .expose(|bytes| bytes.to_vec());
     let stored_did = secret_bytes_to_utf8(&stored_did)?;
 
@@ -376,14 +376,14 @@ pub(crate) fn run_verify_agent_identity(args: VerifyAgentIdentityArgs) -> Result
         let binding_key = format!("{}/{}/human_did", prefix, args.agent_name);
         let bound_human_did = store
             .get(&binding_key)
-            .map_err(|_| format!("missing human binding at {}", binding_key))?
+            .map_err(|err| lookup_failure(format!("missing human binding at {}", binding_key), &err))?
             .expose(|bytes| bytes.to_vec());
         let bound_human_did = secret_bytes_to_utf8(&bound_human_did)?;
 
         if let Some(human_did_key) = args.human_did_key.as_deref() {
             let expected_human_did = store
                 .get(human_did_key)
-                .map_err(|_| format!("keychain lookup failed for {}", human_did_key))?
+                .map_err(|err| lookup_failure(format!("keychain lookup failed for {}", human_did_key), &err))?
                 .expose(|bytes| bytes.to_vec());
             let expected_human_did = secret_bytes_to_utf8(&expected_human_did)?;
 
@@ -484,7 +484,9 @@ pub(crate) fn run_put_key_command(parsed: PutKeyArgs) -> ExitCode {
 pub(crate) fn run_put_key(args: PutKeyArgs) -> Result<(), String> {
     let payload = std::fs::read(&args.input)
         .map_err(|err| format!("failed to read {}: {}", args.input.display(), err))?;
-    let store = default_secret_store();
+    // Provisioning a key is what may create the keyring file on Linux, so a
+    // human seed can be stored before `derive-agent-identity` reads it.
+    let store = creating_secret_store();
     store
         .put(&args.key, &payload)
         .map_err(|err| format!("failed to store secret {}: {}", args.key, err))?;
@@ -501,7 +503,7 @@ pub(crate) fn read_openpgp_input(
         let store = default_secret_store();
         let secret = store
             .get(key_ref)
-            .map_err(|_| format!("keychain lookup failed for {}", key_ref))?;
+            .map_err(|err| lookup_failure(format!("keychain lookup failed for {}", key_ref), &err))?;
         return Ok(secret.expose(|bytes| bytes.to_vec()));
     }
 
@@ -636,7 +638,7 @@ pub(crate) fn resolve_ssh_passphrase(secret_ref: Option<&str>) -> Result<Option<
         let store = default_secret_store();
         let secret = store
             .get(secret_ref)
-            .map_err(|_| format!("keychain lookup failed for {}", secret_ref))?;
+            .map_err(|err| lookup_failure(format!("keychain lookup failed for {}", secret_ref), &err))?;
         let bytes = secret.expose(|b| b.to_vec());
         return Ok(Some(secret_bytes_to_utf8(&bytes)?));
     }

@@ -33,13 +33,15 @@ export SHADI_KEYRING_PATH=/path/to/agent_secrets.db           # optional
   (`~/.config`, `~/.local`, `~/.cache`).
 - With the password file set, `SHADI_KEYRING_PASSWORD_FILE`,
   `SHADI_KEYRING_PATH` and `HOME` must be absolute paths; a relative one makes
-  every call fail with `StorageFailure`. Without it nothing else is looked at,
-  so a relative `HOME` alone still gives `NotSupported`.
+  every call fail with `StorageFailure`, and so does having neither `HOME` nor
+  `SHADI_KEYRING_PATH` set. Without the password file nothing else is looked
+  at, so a relative `HOME` alone still gives `NotSupported`.
 - `secrets backend` in `shadictl shell` shows whether the keyring is
   configured and where its files are.
-- Only key provisioning (`shadictl derive-agent-identity` and
+- Only key provisioning (`shadictl put-key`, `derive-agent-identity` and
   `derive-agent-did`) creates the keyring, through `creating_store()`. Until
-  it exists, calls return `StoreNotFound`.
+  it exists, calls return `StoreNotFound`; only `put` creates it, so a
+  `delete` on a missing keyring does not.
 - The store counts as available whenever `SHADI_KEYRING_PASSWORD_FILE` is set,
   even where the files can't be read. The credential vault picks the keyring
   from that, in the sandbox as on the host; an agent whose sandbox denies the

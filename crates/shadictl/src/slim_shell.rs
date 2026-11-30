@@ -504,9 +504,9 @@ pub(crate) fn resolve_default_shared_secret() -> Result<String, String> {
         .unwrap_or_else(|_| DEFAULT_SHARED_SECRET_KEY.to_string());
     let store = crate::default_secret_store();
     let secret = store.get(&key_name).map_err(|err| {
-        format!(
-            "failed to read SLIM shared secret from {}: {}",
-            key_name, err
+        crate::policy_helpers::lookup_failure(
+            format!("failed to read SLIM shared secret from {key_name}"),
+            &err,
         )
     })?;
     let bytes = secret.expose(|data| data.to_vec());
@@ -1060,6 +1060,22 @@ mod tests {
 
         let err = resolve_default_shared_secret().expect_err("non-utf8 secret should fail");
         assert!(err.contains("not valid UTF-8"));
+    }
+
+    #[test]
+    fn given_missing_keyring_when_loading_shared_secret_then_error_names_the_store() {
+        let _guard = lock_env();
+        let key_name = format!("secops/test-shared-secret-no-keyring-{}", std::process::id());
+        crate::test_store_fail_get(&key_name, || agent_secrets::SecretError::StoreNotFound);
+
+        let _secret = ScopedEnvVar::unset("SLIM_SHARED_SECRET");
+        let _key_name = ScopedEnvVar::set("SHADI_SLIM_SHARED_SECRET_KEY", &key_name);
+
+        let err = resolve_default_shared_secret().expect_err("missing keyring should fail");
+        assert_eq!(
+            err,
+            format!("failed to read SLIM shared secret from {key_name}: secret store not found")
+        );
     }
 
     #[test]

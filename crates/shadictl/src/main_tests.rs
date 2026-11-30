@@ -3801,6 +3801,117 @@
     }
 
     #[test]
+    fn read_seed_input_names_a_missing_keyring() {
+        let key = unique_key("seed/no-keyring");
+        test_store_fail_get(&key, || agent_secrets::SecretError::StoreNotFound);
+        let err = read_seed_input("--human-secret", Some(&key), None).unwrap_err();
+        assert_eq!(err, format!("keychain lookup failed for {key}: secret store not found"));
+    }
+
+    #[test]
+    fn read_openpgp_input_names_a_wrong_keyring_password() {
+        let key = unique_key("openpgp/wrong-password");
+        test_store_fail_get(&key, || agent_secrets::SecretError::NotAuthorized);
+        let err = read_openpgp_input("--key", Some(&key), None).unwrap_err();
+        assert_eq!(err, format!("keychain lookup failed for {key}: not authorized"));
+    }
+
+    #[test]
+    fn read_openpgp_input_keeps_the_plain_message_for_a_missing_key() {
+        let key = unique_key("openpgp/just-missing");
+        let err = read_openpgp_input("--key", Some(&key), None).unwrap_err();
+        assert_eq!(err, format!("keychain lookup failed for {key}"));
+    }
+
+    #[test]
+    fn resolve_ssh_passphrase_names_a_missing_keyring() {
+        let key = unique_key("ssh/no-keyring");
+        test_store_fail_get(&key, || agent_secrets::SecretError::StoreNotFound);
+        let err = resolve_ssh_passphrase(Some(&key)).unwrap_err();
+        assert_eq!(err, format!("keychain lookup failed for {key}: secret store not found"));
+    }
+
+    #[test]
+    fn resolve_memory_key_names_a_wrong_keyring_password() {
+        let key_name = unique_key("memory/wrong-password");
+        test_store_fail_get(&key_name, || agent_secrets::SecretError::NotAuthorized);
+        let cli = MemoryCli {
+            db: PathBuf::from("unused.db"),
+            key: None,
+            key_name: key_name.clone(),
+            command: MemoryCommand::Init,
+        };
+        let err = resolve_memory_key(&cli).unwrap_err();
+        assert_eq!(err, format!("missing SHADI key: {key_name}: not authorized"));
+    }
+
+    #[test]
+    fn resolve_memory_key_keeps_the_plain_message_for_a_missing_key() {
+        let key_name = unique_key("memory/just-missing");
+        let cli = MemoryCli {
+            db: PathBuf::from("unused.db"),
+            key: None,
+            key_name: key_name.clone(),
+            command: MemoryCommand::Init,
+        };
+        let err = resolve_memory_key(&cli).unwrap_err();
+        assert_eq!(err, format!("missing SHADI key: {key_name}"));
+    }
+
+    #[test]
+    fn delete_secret_names_the_store_error() {
+        let _guard = lock_test_env();
+        let key = unique_key("secops/delete-storage-failure");
+        test_store_put(&key, b"value");
+        test_store_fail_delete(&key);
+
+        let err = run_delete_secret(DeleteSecretArgs { key: key.clone() }).unwrap_err();
+        assert_eq!(err, format!("keychain delete failed for {key}: storage failure"));
+
+        test_store_clear_failures();
+    }
+
+    #[test]
+    fn verify_agent_identity_names_a_missing_keyring() {
+        let dir = temp_dir();
+        let seed = dir.path().join("seed.bin");
+        std::fs::write(&seed, [7u8; 32]).expect("write seed");
+        let prefix = unique_key("verify/no-keyring");
+        let public_key = format!("{prefix}/a/public");
+        test_store_fail_get(&public_key, || agent_secrets::SecretError::StoreNotFound);
+
+        let err = run_verify_agent_identity(VerifyAgentIdentityArgs {
+            source: HumanIdentitySource::Seed,
+            human_key_ref: None,
+            input: Some(seed),
+            agent_name: "a".to_string(),
+            prefix,
+            ssh_passphrase_secret: None,
+            public_key_key: None,
+            did_key: None,
+            human_did_key: None,
+            require_human_binding: false,
+        })
+        .unwrap_err();
+        assert_eq!(err, format!("keychain lookup failed for {public_key}: secret store not found"));
+    }
+
+    #[test]
+    fn put_key_stores_through_the_secret_store() {
+        let dir = temp_dir();
+        let input = dir.path().join("human.asc");
+        std::fs::write(&input, b"human-seed").expect("write input");
+        let key = unique_key("putkey/human");
+
+        run_put_key(PutKeyArgs {
+            key: key.clone(),
+            input,
+        })
+        .expect("put-key");
+        assert_eq!(test_store_get(&key).as_deref(), Some(&b"human-seed"[..]));
+    }
+
+    #[test]
     fn read_seed_input_requires_secret_or_input() {
         let err = read_seed_input("--human-secret", None, None).expect_err("missing seed source");
         assert!(err.contains("missing --human-secret or --in"));

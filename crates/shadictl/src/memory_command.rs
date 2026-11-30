@@ -122,7 +122,7 @@ pub(crate) fn resolve_memory_key(cli: &MemoryCli) -> Result<String, String> {
     let store = default_secret_store();
     let secret = store
         .get(&cli.key_name)
-        .map_err(|_| format!("missing SHADI key: {}", cli.key_name))?;
+        .map_err(|err| lookup_failure(format!("missing SHADI key: {}", cli.key_name), &err))?;
     let raw = secret.expose(|bytes| bytes.to_vec());
     String::from_utf8(raw).map_err(|_| "SHADI memory key is not utf-8".to_string())
 }
