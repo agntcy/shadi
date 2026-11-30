@@ -252,6 +252,17 @@ One tool commissions a specific subtask to another and retrieves the artifact.
 agentbridge delegate --to codex "write unit tests for src/parser.rs"
 ```
 
+For follow-ups, pass the same `--context-id` on each call to the same listener.
+If omitted, AgentBridge derives a peer-specific context ID from the first nonblank
+`IOC_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, or `CODEX_SESSION_ID`
+without sending that value to the peer. Use `--context-id=` to start an independent
+task even when one of those variables is set. The listener resumes its own
+harness session; it does not import the caller's transcript.
+
+For resumable Codex delegation, register a `codex-isolated` listener. It stores
+transcripts under its own Codex home. The plain `codex` profile runs with
+`--ephemeral` and does not resume delegated sessions.
+
 Implemented via `LiveA2ATaskAdapter::dispatch()` from `shadi_mas`. The result
 is an A2A artifact containing the generated code.
 
@@ -537,10 +548,20 @@ Controls:
 
 SLIM apps authenticate with a per-agent DID, not a shared secret. Set
 `SHADI_SLIM_AUTH=did` and `SLIM_HUMAN_SEED` (the human root key every agent's
-DID is derived from), plus `SLIM_MEMBER_DIDS` — the allow-list of DIDs
+DID is derived from) or `SHADI_AGENT_KEY` (one agent's base64 signing key,
+usually injected from the secret store with
+`shadictl --inject-keychain agent_keys/<name>/private=SHADI_AGENT_KEY`, so the
+seed never reaches the agent; set only one of the two), plus
+`SLIM_MEMBER_DIDS` — the allow-list of DIDs
 permitted to participate. `shadi_identity::require_did_auth_from_env` enforces
 this: it errors out if `SHADI_SLIM_AUTH` isn't `did`, so `register`,
 `delegate`, and `coordinate` cannot silently fall back to a shared secret.
+
+Nothing ties an injected `SHADI_AGENT_KEY` to the agent name it is used with:
+inject the wrong agent's key and the listener signs as that agent. So a
+`register` listener prints the DID it signs as and where the key came from,
+and refuses to start when another live local listener (`list --local`)
+already holds that DID under a different name.
 
 See the [Secure Agent Group Demo](demos/did-agent-group.md) for a full
 worked example, including how DID admission is verified against the

@@ -502,11 +502,11 @@ pub(crate) fn resolve_default_shared_secret() -> Result<String, String> {
 
     let key_name = std::env::var("SHADI_SLIM_SHARED_SECRET_KEY")
         .unwrap_or_else(|_| DEFAULT_SHARED_SECRET_KEY.to_string());
-    let store = crate::default_secret_store();
+    let store = crate::open_default_store();
     let secret = store.get(&key_name).map_err(|err| {
-        format!(
-            "failed to read SLIM shared secret from {}: {}",
-            key_name, err
+        crate::policy_helpers::lookup_failure(
+            format!("failed to read SLIM shared secret from {key_name}"),
+            &err,
         )
     })?;
     let bytes = secret.expose(|data| data.to_vec());
@@ -517,7 +517,8 @@ pub(crate) fn resolve_default_shared_secret() -> Result<String, String> {
 /// Resolve how this agent authenticates to the SLIM mesh.
 ///
 /// `SHADI_SLIM_AUTH=did` selects DID-JWT admission (agent key derived from
-/// `SLIM_HUMAN_SEED`, allow-list `SLIM_MEMBER_DIDS`); anything else uses the
+/// `SLIM_HUMAN_SEED` or injected as `SHADI_AGENT_KEY`, allow-list
+/// `SLIM_MEMBER_DIDS`); anything else uses the
 /// shared-secret mesh key. The DID env contract lives in
 /// [`shadi_identity::did_auth_from_env`], shared by every SHADI create_app site.
 pub(crate) fn resolve_slim_auth(agent_id: &str) -> Result<shadi_identity::SlimAuth, String> {
@@ -529,18 +530,11 @@ pub(crate) fn resolve_slim_auth(agent_id: &str) -> Result<shadi_identity::SlimAu
     }
 }
 
-/// The DID identity to display for `agent_id` when DID auth is active: its derived
-/// `did:key` plus the human DID it belongs to (`SLIM_HUMAN_DID`, optional). Returns
+/// The DID identity to display for `agent_id` when DID auth is active: its
+/// `did:key` (derived from `SLIM_HUMAN_SEED` or from `SHADI_AGENT_KEY`) plus the human DID it belongs to (`SLIM_HUMAN_DID`, optional). Returns
 /// `None` under shared-secret auth, so callers keep their legacy output.
 fn did_identity_for_display(agent_id: &str) -> Option<(String, Option<String>)> {
-    if !std::env::var("SHADI_SLIM_AUTH")
-        .unwrap_or_default()
-        .eq_ignore_ascii_case("did")
-    {
-        return None;
-    }
-    let seed = std::env::var("SLIM_HUMAN_SEED").ok()?;
-    let agent = shadi_identity::AgentIdentity::derive(seed.as_bytes(), agent_id).ok()?;
+    let agent = shadi_identity::agent_identity_from_env(agent_id).ok()?;
     let human = std::env::var("SLIM_HUMAN_DID")
         .ok()
         .filter(|value| !value.trim().is_empty());
@@ -693,6 +687,23 @@ mod tests {
         // Deterministic, and name-scoped.
         assert_eq!(did_identity_for_display("avatar").unwrap().0, did);
         assert_ne!(did_identity_for_display("secops-a").unwrap().0, did);
+    }
+
+    #[test]
+    fn did_identity_for_display_uses_injected_agent_key() {
+        use base64::Engine as _;
+        let _guard = lock_env();
+        let key = [7u8; 32];
+        let _auth = ScopedEnvVar::set("SHADI_SLIM_AUTH", "did");
+        let _seed = ScopedEnvVar::unset("SLIM_HUMAN_SEED");
+        let _key = ScopedEnvVar::set(
+            "SHADI_AGENT_KEY",
+            base64::engine::general_purpose::STANDARD.encode(key),
+        );
+
+        let (did, _) = did_identity_for_display("avatar").expect("did identity");
+        let expected = shadi_identity::AgentIdentity::from_signing_key_slice(&key).unwrap();
+        assert_eq!(did, expected.did());
     }
 
     #[test]
@@ -1049,6 +1060,22 @@ mod tests {
 
         let err = resolve_default_shared_secret().expect_err("non-utf8 secret should fail");
         assert!(err.contains("not valid UTF-8"));
+    }
+
+    #[test]
+    fn given_missing_keyring_when_loading_shared_secret_then_error_names_the_store() {
+        let _guard = lock_env();
+        let key_name = format!("secops/test-shared-secret-no-keyring-{}", std::process::id());
+        crate::test_store_fail_get(&key_name, || agent_secrets::SecretError::StoreNotFound);
+
+        let _secret = ScopedEnvVar::unset("SLIM_SHARED_SECRET");
+        let _key_name = ScopedEnvVar::set("SHADI_SLIM_SHARED_SECRET_KEY", &key_name);
+
+        let err = resolve_default_shared_secret().expect_err("missing keyring should fail");
+        assert_eq!(
+            err,
+            format!("failed to read SLIM shared secret from {key_name}: secret store not found")
+        );
     }
 
     #[test]

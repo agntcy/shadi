@@ -1655,7 +1655,7 @@ pub(crate) fn run_slim_create_group_command(args: SlimCreateGroupArgs) -> ExitCo
         .eq_ignore_ascii_case("did")
     {
         eprintln!(
-            "error: `slim create-group` requires DID auth (set SHADI_SLIM_AUTH=did, SLIM_HUMAN_SEED) \
+            "error: `slim create-group` requires DID auth (set SHADI_SLIM_AUTH=did, SLIM_HUMAN_SEED or SHADI_AGENT_KEY) \
              — a group's trust set is meaningless under shared-secret auth"
         );
         return ExitCode::from(2);

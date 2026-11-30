@@ -73,9 +73,9 @@ fn resolve_credential_key(cli: &CredentialCli) -> Result<String, String> {
         return Ok(key.to_string());
     }
 
-    let secret = default_secret_store()
+    let secret = open_default_store()
         .get(&cli.key_name)
-        .map_err(|_| format!("missing SHADI key: {}", cli.key_name))?;
+        .map_err(|err| lookup_failure(format!("missing SHADI key: {}", cli.key_name), &err))?;
     let raw = secret.expose(|bytes| bytes.to_vec());
     String::from_utf8(raw).map_err(|_| "the credential vault key is not utf-8".to_string())
 }
@@ -314,9 +314,9 @@ fn agent_identity(prefix: &str, agent: &str) -> Result<shadi_identity::AgentIden
         return shadi_identity::agent_identity_from_env(agent).map_err(|err| err.to_string());
     }
     let name = format!("{prefix}/{agent}/private");
-    let secret = default_secret_store()
+    let secret = open_default_store()
         .get(&name)
-        .map_err(|_| format!("missing SHADI key: {name}"))?;
+        .map_err(|err| lookup_failure(format!("missing SHADI key: {name}"), &err))?;
     let encoded = secret.expose(|bytes| bytes.to_vec());
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(encoded)
@@ -1277,6 +1277,33 @@ mod tests {
             ..cli(None, None, list())
         };
         assert_eq!(resolve_credential_key(&cli).expect("key"), "from-the-store");
+    }
+
+    #[test]
+    fn resolve_credential_key_names_a_missing_keyring() {
+        let name = "credential-command-tests/no-keyring";
+        crate::test_store_fail_get(name, || agent_secrets::SecretError::StoreNotFound);
+        let cli = CredentialCli {
+            key_name: name.to_string(),
+            ..cli(None, None, list())
+        };
+        assert_eq!(
+            resolve_credential_key(&cli).unwrap_err(),
+            format!("missing SHADI key: {name}: secret store not found")
+        );
+    }
+
+    #[test]
+    fn resolve_credential_key_keeps_the_plain_message_for_a_missing_key() {
+        let name = "credential-command-tests/just-missing";
+        let cli = CredentialCli {
+            key_name: name.to_string(),
+            ..cli(None, None, list())
+        };
+        assert_eq!(
+            resolve_credential_key(&cli).unwrap_err(),
+            format!("missing SHADI key: {name}")
+        );
     }
 
     #[test]

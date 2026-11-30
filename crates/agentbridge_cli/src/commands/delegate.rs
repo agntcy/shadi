@@ -1,7 +1,10 @@
+use agentbridge::adapters::profile::DELEGATE_SESSION_ENV;
 use agentbridge::local_registry::LocalAdapterRegistry;
 use agentbridge::member_source::{
     find_running_peer_at, has_locator, not_in_directory, parse_peer_did, runtime_not_running, resolve_adapter_peer, CandidateMember, DirLookupOptions,
 };
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use sha2::{Digest, Sha256};
 use shadi_a2a::{A2ABinding, A2ALocator};
 use shadi_mas::{
     experiments::LiveA2ATaskAdapterConfig, Epoch, PatternKind, TaskAdapter, TaskEnvelope,
@@ -24,6 +27,7 @@ use shadi_mas::{
 ///
 /// Coding-agent adapters authenticate via DID/keys only (`SHADI_SLIM_AUTH=did`,
 /// `SLIM_HUMAN_SEED`, `SLIM_MEMBER_DIDS`) — shared secrets are not supported.
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     prompt: &str,
     to_agent_id: &str,
@@ -32,6 +36,7 @@ pub fn run(
     a2a_url: Option<&str>,
     a2a_binding: Option<A2ABinding>,
     runtime: &str,
+    context_id: Option<&str>,
 ) -> anyhow::Result<()> {
     let (peer, found) = resolve_delegate_peer(to_agent_id, a2a_url, a2a_binding, runtime)?;
     match found {
@@ -74,7 +79,8 @@ pub fn run(
         a2a_binding: unicast.as_ref().map(|l| l.binding),
         peer_did: Some(peer.did.clone()),
     };
-    let adapter = super::egress::caller_adapter(config);
+    let context_id = delegate_context_id(context_id, &peer.did, |key| std::env::var(key).ok());
+    let adapter = super::egress::caller_adapter(config).with_context_id(context_id);
 
     let task_id = uuid::Uuid::new_v4().to_string();
     let via = match locator.as_ref() {
@@ -111,6 +117,31 @@ pub fn run(
     }
 
     Ok(())
+}
+
+fn delegate_context_id(
+    flag: Option<&str>,
+    peer_did: &str,
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    if let Some(flag) = flag {
+        let flag = flag.trim();
+        return (!flag.is_empty()).then(|| flag.to_string());
+    }
+    DELEGATE_SESSION_ENV.iter().find_map(|key| {
+        let value = env(key)?;
+        let value = value.trim();
+        (!value.is_empty()).then(|| {
+            let mut hash = Sha256::new();
+            hash.update(b"agentbridge/delegate-context/v1\0");
+            hash.update(peer_did.as_bytes());
+            hash.update(b"\0");
+            hash.update(key.as_bytes());
+            hash.update(b"\0");
+            hash.update(value.as_bytes());
+            URL_SAFE_NO_PAD.encode(hash.finalize())
+        })
+    })
 }
 
 /// Where a delegate peer was found.
@@ -385,6 +416,50 @@ fn apply_locator_override(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_context_including_empty_overrides_session_env() {
+        let env = |_: &str| Some("inherited".to_string());
+        assert_eq!(
+            delegate_context_id(Some("flag"), "did:key:peer", env).as_deref(),
+            Some("flag")
+        );
+        assert_eq!(delegate_context_id(Some(" "), "did:key:peer", env), None);
+        assert_eq!(delegate_context_id(None, "did:key:peer", |_| None), None);
+    }
+
+    #[test]
+    fn default_context_is_peer_specific_and_prefers_the_codex_thread_to_its_session() {
+        let env = |vars: &'static [(&'static str, &'static str)]| {
+            move |key: &str| {
+                vars.iter()
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, value)| value.to_string())
+            }
+        };
+        let thread = env(&[("CODEX_THREAD_ID", "thread")]);
+        let context = delegate_context_id(None, "did:key:peer", thread).unwrap();
+        let both = env(&[
+            ("IOC_SESSION_ID", " "),
+            ("CODEX_THREAD_ID", "thread"),
+            ("CODEX_SESSION_ID", "root"),
+        ]);
+        assert_eq!(
+            delegate_context_id(None, "did:key:peer", both).as_deref(),
+            Some(context.as_str())
+        );
+        assert_ne!(context, "thread");
+        assert_ne!(
+            delegate_context_id(None, "did:key:other", thread).as_deref(),
+            Some(context.as_str())
+        );
+        for key in ["IOC_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID"] {
+            assert!(delegate_context_id(None, "did:key:peer", |k| {
+                (k == key).then(|| "id".to_string())
+            })
+            .is_some());
+        }
+    }
 
     fn instance(port: u16) -> CandidateMember {
         CandidateMember {

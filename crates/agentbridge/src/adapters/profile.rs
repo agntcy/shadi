@@ -9,7 +9,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Mutex,
+    sync::{Arc, Mutex, Weak},
 };
 
 use crate::{
@@ -93,7 +93,13 @@ fn load_profile_file(path: &Path) -> Result<Option<CliProfile>, CliAdapterError>
 }
 
 fn parse_profile(raw: &str) -> Result<CliProfile, CliAdapterError> {
-    serde_json::from_str(raw).map_err(CliAdapterError::from)
+    let profile: CliProfile = serde_json::from_str(raw)?;
+    if let Some(session) = &profile.session {
+        session.validate().map_err(|reason| {
+            CliAdapterError::Protocol(format!("profile '{}': {reason}", profile.id))
+        })?;
+    }
+    Ok(profile)
 }
 
 /// `{id}` or `{id}:{workdir}` → [`ProfileAdapter`] when a profile exists.
@@ -249,12 +255,70 @@ pub struct ExecuteSpec {
     pub args: Vec<String>,
 }
 
+/// How a harness continues a session: where a run reports its session id,
+/// and how `{session}` hands that id to the next run. Exactly one of
+/// `json_field` / `stderr_prefix`, and one of `flag` / `args`.
+///
+/// Every field is private: nothing outside [`SessionSpec`]'s own `impl` reads
+/// one, so a profile format change here (like the `stderr_prefix`/`args`
+/// split Codex needed, which changed `json_field` and `flag` from `String` to
+/// `Option<String>`) never breaks a caller matching on this struct's shape.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SessionSpec {
-    pub json_field: String,
-    pub flag: String,
+    /// The id is this field of the JSON on stdout (Claude Code).
     #[serde(default)]
-    pub retry_stderr_contains: Option<String>,
+    json_field: Option<String>,
+    /// The id is the rest of the stderr line starting with this (Codex).
+    #[serde(default)]
+    stderr_prefix: Option<String>,
+    /// `{session}` renders `flag <id>`.
+    #[serde(default)]
+    flag: Option<String>,
+    /// `{session}` renders these, `{session_id}` replaced by the id, e.g. a
+    /// `resume <id>` subcommand.
+    #[serde(default)]
+    args: Option<Vec<String>>,
+    #[serde(default)]
+    retry_stderr_contains: Option<String>,
+}
+
+impl SessionSpec {
+    fn validate(&self) -> Result<(), String> {
+        if self.json_field.is_some() == self.stderr_prefix.is_some() {
+            return Err("session needs exactly one of json_field, stderr_prefix".to_string());
+        }
+        if self.flag.is_some() == self.args.is_some() {
+            return Err("session needs exactly one of flag, args".to_string());
+        }
+        Ok(())
+    }
+
+    /// The session id a run reported, if any.
+    fn session_id_in(&self, stdout: &str, stderr: &str) -> Option<String> {
+        if let Some(field) = &self.json_field {
+            let value = serde_json::from_str::<serde_json::Value>(stdout).ok()?;
+            return value.get(field)?.as_str().map(str::to_string);
+        }
+        let prefix = self.stderr_prefix.as_deref()?;
+        stderr
+            .lines()
+            .find_map(|line| line.strip_prefix(prefix))
+            .map(str::trim)
+            .filter(|sid| !sid.is_empty())
+            .map(str::to_string)
+    }
+
+    /// What `{session}` expands to for `session_id`.
+    fn render(&self, session_id: &str) -> Vec<String> {
+        match (&self.flag, &self.args) {
+            (Some(flag), _) => vec![flag.clone(), session_id.to_string()],
+            (None, Some(args)) => args
+                .iter()
+                .map(|arg| arg.replace("{session_id}", session_id))
+                .collect(),
+            (None, None) => Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -292,8 +356,17 @@ pub enum ResultKind {
 const DEFAULT_CONVERSATION: &str = "default";
 const MAX_TRACKED_CONVERSATIONS: usize = 64;
 
+/// Session variables read by `agentbridge delegate`, in precedence order.
+pub const DELEGATE_SESSION_ENV: &[&str] = &[
+    "IOC_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "CODEX_SESSION_ID",
+];
+
 struct State {
     sessions: Vec<(String, String)>,
+    active_conversations: BTreeMap<String, Weak<Mutex<()>>>,
 }
 
 /// [`CliAdapter`] driven by a [`CliProfile`].
@@ -316,6 +389,7 @@ impl ProfileAdapter {
             profile,
             state: Mutex::new(State {
                 sessions: Vec::new(),
+                active_conversations: BTreeMap::new(),
             }),
             subprocess: TrackedSubprocess::new(),
         }
@@ -358,6 +432,28 @@ impl ProfileAdapter {
             ))
         })?;
         Ok(dir)
+    }
+
+    fn conversation_lock(&self, conversation: &str) -> Result<Arc<Mutex<()>>, CliAdapterError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| CliAdapterError::Subprocess("lock poisoned".to_string()))?;
+        state
+            .active_conversations
+            .retain(|_, lock| lock.strong_count() > 0);
+        if let Some(lock) = state
+            .active_conversations
+            .get(conversation)
+            .and_then(Weak::upgrade)
+        {
+            return Ok(lock);
+        }
+        let lock = Arc::new(Mutex::new(()));
+        state
+            .active_conversations
+            .insert(conversation.to_string(), Arc::downgrade(&lock));
+        Ok(lock)
     }
 
     fn session_id(&self, conversation: &str) -> Result<Option<String>, CliAdapterError> {
@@ -498,6 +594,9 @@ impl ProfileAdapter {
         }
 
         withhold_shadi_secrets(&mut cmd);
+        for key in DELEGATE_SESSION_ENV {
+            cmd.env_remove(key);
+        }
 
         let output = self.subprocess.output(&mut cmd).map_err(|e| {
             CliAdapterError::Subprocess(format!("failed to run {}: {e}", self.profile.bin))
@@ -518,10 +617,8 @@ impl ProfileAdapter {
                     return Err(CliAdapterError::Subprocess(needle.clone()));
                 }
             }
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&stdout) {
-                if let Some(sid) = value.get(&spec.json_field).and_then(|v| v.as_str()) {
-                    self.store_session(conversation, sid.to_string());
-                }
+            if let Some(sid) = spec.session_id_in(&stdout, &stderr) {
+                self.store_session(conversation, sid);
             }
         }
 
@@ -654,6 +751,26 @@ pub fn render_argv(
         .map(|v| v.split_whitespace().map(str::to_string).collect())
         .unwrap_or_default();
 
+    render_argv_with_extra(
+        profile,
+        workdir,
+        prompt,
+        system,
+        session_id,
+        include_workdir_flags,
+        &extra,
+    )
+}
+
+fn render_argv_with_extra(
+    profile: &CliProfile,
+    workdir: &str,
+    prompt: &str,
+    system: Option<&str>,
+    session_id: Option<&str>,
+    include_workdir_flags: bool,
+    extra: &[String],
+) -> Vec<String> {
     let mut out = Vec::new();
     for token in &profile.execute.args {
         match token.as_str() {
@@ -672,8 +789,7 @@ pub fn render_argv(
             }
             "{session}" => {
                 if let (Some(spec), Some(sid)) = (&profile.session, session_id) {
-                    out.push(spec.flag.clone());
-                    out.push(sid.to_string());
+                    out.extend(spec.render(sid));
                 }
             }
             "{extra_args}" => out.extend(extra.iter().cloned()),
@@ -887,6 +1003,17 @@ impl ProfileAdapter {
         prompt: &str,
         trace_env: Option<&[(String, String)]>,
     ) -> Result<String, CliAdapterError> {
+        let conversation_lock = self
+            .profile
+            .session
+            .as_ref()
+            .map(|_| self.conversation_lock(conversation))
+            .transpose()?;
+        let _guard = conversation_lock
+            .as_ref()
+            .map(|lock| lock.lock())
+            .transpose()
+            .map_err(|_| CliAdapterError::Subprocess("conversation lock poisoned".to_string()))?;
         let session = self.session_id(conversation)?;
         match self.run(
             conversation,
@@ -1185,7 +1312,7 @@ mod tests {
                 "/var/workspace",
                 "--system-prompt",
                 "sys",
-                "--session-id",
+                "--resume",
                 "sid-1",
                 "--",
                 "hello",
@@ -1254,19 +1381,66 @@ mod tests {
     }
 
     #[test]
-    fn codex_argv_includes_exec_flags() {
-        let p = load_bundled("codex");
-        let argv = render_argv(&p, "/ws", "implement fifo", None, None, true);
+    fn plain_codex_stays_ephemeral_even_with_a_saved_session_id() {
+        let mut p = load_bundled("codex");
+        p.extra_args_env = None;
+        let argv = render_argv(&p, "/ws", "implement fifo", None, Some("sid-1"), true);
         assert_eq!(
             argv,
             vec![
                 "exec",
-                "implement fifo",
                 "--dangerously-bypass-approvals-and-sandbox",
                 "--skip-git-repo-check",
                 "--ephemeral",
+                "--",
+                "implement fifo",
             ]
         );
+    }
+
+    #[test]
+    fn codex_isolated_argv_resumes_after_exec_flags() {
+        let p = load_bundled("codex-isolated");
+        let extra = ["--add-dir".to_string(), "/another/workdir".to_string()];
+        let argv = render_argv_with_extra(&p, "/ws", "and now?", None, Some("sid-1"), true, &extra);
+        assert_eq!(
+            argv,
+            vec![
+                "exec",
+                "--dangerously-bypass-approvals-and-sandbox",
+                "--skip-git-repo-check",
+                "--add-dir",
+                "/another/workdir",
+                "resume",
+                "sid-1",
+                "--",
+                "and now?",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_session_spec_needs_one_reader_and_one_way_to_pass_the_id() {
+        let parse = |session: serde_json::Value| {
+            parse_profile(
+                &serde_json::json!({
+                    "id": "bad-session",
+                    "bin": "tool",
+                    "execute": { "args": ["{session}", "{prompt}"] },
+                    "session": session
+                })
+                .to_string(),
+            )
+        };
+        for bad in [
+            serde_json::json!({ "flag": "--session-id" }),
+            serde_json::json!({ "json_field": "id", "stderr_prefix": "id: ", "flag": "-s" }),
+            serde_json::json!({ "json_field": "id" }),
+            serde_json::json!({ "json_field": "id", "flag": "-s", "args": ["resume"] }),
+        ] {
+            assert!(parse(bad.clone()).is_err(), "accepted {bad}");
+        }
+        assert!(parse(serde_json::json!({ "stderr_prefix": "id: ", "args": ["r"] })).is_ok());
     }
 
     #[test]
@@ -2018,6 +2192,72 @@ echo '{"result":"ok","session_id":"sid-9"}'
         assert!(adapter.session_id(DEFAULT_CONVERSATION).unwrap().is_none());
     }
 
+    /// Like `codex exec`: reports its session id on stderr, resumes with
+    /// `resume <id> <prompt>`, and fails a resume of an unknown id.
+    #[cfg(not(windows))]
+    fn write_resume_bin() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("resume.sh");
+        std::fs::write(
+            &path,
+            r#"#!/bin/sh
+if [ "$1" = resume ]; then
+  if [ "$2" = gone ]; then
+    echo "no rollout found for thread id $2" >&2
+    exit 1
+  fi
+  echo "session id: $2" >&2
+  echo "resumed $2: $3"
+else
+  echo "session id: new-1" >&2
+  echo "fresh: $1"
+fi
+"#,
+        )
+        .unwrap();
+        (dir, path)
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_session_read_from_stderr_is_resumed_and_an_unknown_one_restarts() {
+        let (_dir, script) = write_resume_bin();
+        let (bin, args) = script_args(&script);
+        let profile = parse_profile(
+            &serde_json::json!({
+                "id": "resume",
+                "bin": bin,
+                "current_dir_workdir": false,
+                "execute": { "args": args },
+                "session": {
+                    "stderr_prefix": "session id: ",
+                    "args": ["resume", "{session_id}"],
+                    "retry_stderr_contains": "no rollout found"
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let adapter = ProfileAdapter::new(profile, std::env::temp_dir());
+
+        assert_eq!(
+            adapter.execute_prompt_in("ctx", "one").unwrap().trim(),
+            "fresh: one"
+        );
+        assert_eq!(adapter.session_id("ctx").unwrap().as_deref(), Some("new-1"));
+        assert_eq!(
+            adapter.execute_prompt_in("ctx", "two").unwrap().trim(),
+            "resumed new-1: two"
+        );
+
+        adapter.store_session("ctx", "gone".to_string());
+        assert_eq!(
+            adapter.execute_prompt_in("ctx", "three").unwrap().trim(),
+            "fresh: three"
+        );
+        assert_eq!(adapter.session_id("ctx").unwrap().as_deref(), Some("new-1"));
+    }
+
     fn write_session_echo_bin() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         #[cfg(windows)]
@@ -2169,6 +2409,76 @@ printf '{"result":"%s","session_id":"%s"}\n' "$sid" "$sid"
             adapter.session_id("ctx-b").unwrap().as_deref(),
             Some("sid-two")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn overlapping_calls_in_one_conversation_use_the_same_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("session.sh");
+        std::fs::write(
+            &script,
+            r#"if [ "$1" = "--resume" ]; then
+  printf '{"result":"%s","session_id":"%s"}\n' "$2" "$2"
+else
+  sleep 0.3
+  printf '{"result":"sid-%s","session_id":"sid-%s"}\n' "$1" "$1"
+fi
+"#,
+        )
+        .unwrap();
+        let (bin, args) = script_args(&script);
+        let profile = parse_profile(
+            &serde_json::json!({
+                "id": "session",
+                "bin": bin,
+                "execute": { "args": args },
+                "session": { "json_field": "session_id", "flag": "--resume" },
+                "result": { "kind": "json_field", "field": "result" }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let adapter = ProfileAdapter::new(profile, dir.path());
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let one = scope.spawn(|| {
+                start.wait();
+                adapter.execute_prompt_in("shared", "one").unwrap()
+            });
+            start.wait();
+            let two = adapter.execute_prompt_in("shared", "two").unwrap();
+            assert_eq!(one.join().unwrap(), two);
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn profile_does_not_pass_delegate_session_variables_to_its_harness() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("env.sh");
+        std::fs::write(&script, "env\n").unwrap();
+        let (bin, args) = script_invocation(&script);
+        let env: BTreeMap<_, _> = DELEGATE_SESSION_ENV
+            .iter()
+            .map(|&key| (key, "parent-session"))
+            .collect();
+        let profile = parse_profile(
+            &serde_json::json!({
+                "id": "session-env",
+                "bin": bin,
+                "env": env,
+                "execute": { "args": args }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let output = ProfileAdapter::new(profile, dir.path())
+            .execute_prompt("unused")
+            .unwrap();
+        for key in DELEGATE_SESSION_ENV {
+            assert!(!output.lines().any(|line| line.starts_with(&format!("{key}="))));
+        }
     }
 
     #[test]

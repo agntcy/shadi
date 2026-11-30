@@ -14,11 +14,12 @@
   "execute": {
     "args": [
       "exec",
-      "{prompt}",
       "--dangerously-bypass-approvals-and-sandbox",
       "--skip-git-repo-check",
       "--ephemeral",
-      "{extra_args}"
+      "{extra_args}",
+      "--",
+      "{prompt}"
     ]
   },
   "result": { "kind": "strip_after_first_line", "line": "--------" }

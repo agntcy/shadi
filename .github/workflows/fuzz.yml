@@ -62,6 +62,11 @@ jobs:
         with:
           toolchain: nightly
 
+      # SQLCipher (agent_secrets on Linux) links the system libcrypto.
+      - name: Install OpenSSL headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev
+
       - name: Restore Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:

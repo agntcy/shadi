@@ -39,14 +39,18 @@ pub enum SlimAuth {
     },
 }
 
-/// Which DID-JWT implementation a DID-mode app signs and verifies with. The
-/// constructors choose it; closed admission never uses [`DidTokens::DidKey`].
+/// Which DID-JWT implementation a DID-mode app signs and verifies with.
+///
+/// Every constructor chooses [`DidTokens::DidKey`], open and closed admission
+/// alike, so the two modes accept each other's tokens and differ only in which
+/// DIDs they admit (agntcy/shadi#630).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DidTokens {
-    /// SLIM's stock JWT signer and JWKS verifier (closed admission).
+    /// SLIM's stock JWT signer and JWKS verifier. No constructor chooses it:
+    /// [`DidKeyVerifier`] refuses its tokens, which carry no `aud`, so it suits
+    /// only a mesh of stock SLIM apps.
     SlimJwt,
-    /// shadi's [`DidKeyProvider`] and [`DidKeyVerifier`] (open admission): the
-    /// listener, and a caller pinned to the peer it dials.
+    /// shadi's [`DidKeyProvider`] and [`DidKeyVerifier`].
     DidKey,
 }
 
@@ -54,8 +58,8 @@ pub enum DidTokens {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlimMembers {
     /// Peers whose `did:key` is in `jwks` (the cryptographic allow-list): each `kid`
-    /// is an admitted DID. Closed admission checks it with SLIM's stock JWT verifier;
-    /// a caller pinned to its peer checks it with [`DidKeyVerifier`].
+    /// is an admitted DID. Closed admission and a caller pinned to its peer both
+    /// check it with [`DidKeyVerifier`].
     AllowList { jwks: String },
     /// Any `did:key` that proves its key, with [`DidKeyVerifier::any_did_key`]. Only
     /// a [`DidTokens::DidKey`] app can admit this.
@@ -63,7 +67,7 @@ pub enum SlimMembers {
 }
 
 const CUSTOM_IDENTITY_NOT_A_CONFIG: &str =
-    "open admission builds a custom SLIM identity, which is not a config pair; create the app with create_app";
+    "DID-JWT tokens (DidTokens::DidKey) build a custom SLIM identity, which is not a config pair; create the app with create_app";
 
 const OPEN_NEEDS_DID_KEY_TOKENS: &str =
     "open admission needs DID-JWT tokens (DidTokens::DidKey); the stock JWT signer cannot admit any did:key";
@@ -80,7 +84,7 @@ impl SlimAuth {
             members: SlimMembers::AllowList {
                 jwks: jwks_from_dids(member_dids)?,
             },
-            tokens: DidTokens::SlimJwt,
+            tokens: DidTokens::DidKey,
         })
     }
 
@@ -97,9 +101,10 @@ impl SlimAuth {
 
     /// Build the `(provider, verifier)` config pair for an app named `name`.
     ///
-    /// Only the stock DID mode (closed admission) and the shared secret have a config
-    /// pair. Open admission fails closed here: it is a custom identity, built by
-    /// [`create_app`], and this never falls back to an allow-list or a shared secret.
+    /// Only the shared secret and [`DidTokens::SlimJwt`] have a config pair.
+    /// [`DidTokens::DidKey`], which every constructor chooses, fails closed here: it
+    /// is a custom identity, built by [`create_app`], and this never falls back to
+    /// stock tokens or a shared secret.
     pub fn configs(
         &self,
         name: &Name,
@@ -403,8 +408,8 @@ fn did_auth_for(agent: &AgentIdentity, member_dids: &str) -> Result<SlimAuth, Id
 /// Resolve how `agent_id` should authenticate to the SLIM mesh, from the environment.
 ///
 /// Returns `Some(..)` iff `SHADI_SLIM_AUTH=did`, in which case the agent key is
-/// derived from `SLIM_HUMAN_SEED` and the allow-list is `SLIM_MEMBER_DIDS`
-/// (comma-separated `did:key`s). Returns `None` for any other mode, signalling the
+/// derived from `SLIM_HUMAN_SEED` (or read from `SHADI_AGENT_KEY`) and the
+/// allow-list is `SLIM_MEMBER_DIDS` (comma-separated `did:key`s). Returns `None` for any other mode, signalling the
 /// caller to fall back to its own shared secret. This is the single env contract
 /// shared by every SHADI `create_app` site.
 ///
@@ -433,7 +438,8 @@ pub fn require_did_auth_from_env(agent_id: &str) -> Result<SlimAuth, IdentityErr
     did_auth_from_env(agent_id).unwrap_or_else(|| {
         Err(IdentityError::Config(
             "coding-agent adapters must authenticate via DID (set SHADI_SLIM_AUTH=did, \
-             SLIM_HUMAN_SEED, SLIM_MEMBER_DIDS); shared secrets are not permitted"
+             SLIM_HUMAN_SEED or SHADI_AGENT_KEY, SLIM_MEMBER_DIDS); shared secrets are not \
+             permitted"
                 .to_string(),
         ))
     })
@@ -553,9 +559,6 @@ const OPEN_NOT_SUPPORTED_BY_ALLOW_LIST: &str =
 /// credential, the caller's own among them. Needs `SHADI_SLIM_AUTH=did` and
 /// `SLIM_HUMAN_SEED`; a missing or malformed `peer_did` is an error, never a
 /// fallback to the env allow-list.
-///
-/// This is an open-admission flow: its tokens are DID-JWTs ([`DidTokens::DidKey`]),
-/// which open listeners accept.
 pub fn require_did_auth_for_peer(
     agent_id: &str,
     peer_did: &str,
@@ -598,18 +601,49 @@ fn did_auth_for_peer(agent: &AgentIdentity, peer_did: &str) -> Result<SlimAuth, 
     })
 }
 
-/// The agent's own key from the environment: `SHADI_SLIM_AUTH=did` plus
-/// `SLIM_HUMAN_SEED`. Unlike [`did_auth_from_env`] it needs no peer allow-list,
+/// The agent's own key from the environment: `SHADI_SLIM_AUTH=did` plus either
+/// `SLIM_HUMAN_SEED` (the key is derived) or `SHADI_AGENT_KEY` (base64 of the
+/// 32-byte signing key, as `shadictl derive-agent-identity` stores it); setting
+/// both is an error. `agent_id` only names the derived key: it is ignored when
+/// `SHADI_AGENT_KEY` is set. Unlike [`did_auth_from_env`] it needs no peer allow-list,
 /// so callers that only sign or name themselves do not depend on one.
 pub fn agent_identity_from_env(agent_id: &str) -> Result<AgentIdentity, IdentityError> {
+    use base64::Engine as _;
     let mode = std::env::var("SHADI_SLIM_AUTH").unwrap_or_default();
     if !mode.eq_ignore_ascii_case("did") {
         return Err(IdentityError::Config(
-            "an agent identity requires SHADI_SLIM_AUTH=did and SLIM_HUMAN_SEED".to_string(),
+            "an agent identity requires SHADI_SLIM_AUTH=did and SLIM_HUMAN_SEED or SHADI_AGENT_KEY"
+                .to_string(),
         ));
     }
-    let human_seed = std::env::var("SLIM_HUMAN_SEED").map_err(|_| {
-        IdentityError::Config("SHADI_SLIM_AUTH=did requires SLIM_HUMAN_SEED".to_string())
+    // A blank value counts as unset, as for SHADI_AGENT_KEY, so a compose file
+    // passing `SLIM_HUMAN_SEED=${SLIM_HUMAN_SEED}` with the host variable unset
+    // is not "set both".
+    let seed = std::env::var("SLIM_HUMAN_SEED")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    if let Some(key) = std::env::var("SHADI_AGENT_KEY")
+        .ok()
+        .filter(|k| !k.trim().is_empty())
+    {
+        if seed.is_some() {
+            return Err(IdentityError::Config(
+                "set only one of SLIM_HUMAN_SEED and SHADI_AGENT_KEY".to_string(),
+            ));
+        }
+        let key = zeroize::Zeroizing::new(key);
+        let bytes = zeroize::Zeroizing::new(
+            base64::engine::general_purpose::STANDARD
+                .decode(key.trim())
+                .map_err(|_| IdentityError::Config("SHADI_AGENT_KEY is not base64".to_string()))?,
+        );
+        return AgentIdentity::from_signing_key_slice(&bytes)
+            .map_err(|_| IdentityError::Config("SHADI_AGENT_KEY is not a 32-byte key".to_string()));
+    }
+    let human_seed = seed.ok_or_else(|| {
+        IdentityError::Config(
+            "SHADI_SLIM_AUTH=did requires SLIM_HUMAN_SEED or SHADI_AGENT_KEY".to_string(),
+        )
     })?;
     AgentIdentity::derive(human_seed.as_bytes(), agent_id)
 }
@@ -659,18 +693,31 @@ mod tests {
     }
 
     #[test]
-    fn did_configs_are_jwt_provider_and_verifier() {
+    fn stock_jwt_configs_are_the_did_provider_and_member_jwks_verifier() {
         let agent = AgentIdentity::generate().unwrap();
         let peer = AgentIdentity::generate().unwrap();
         let name = Name::from_string("org/ns/app".to_string()).unwrap();
-        let auth = SlimAuth::did(&agent, [agent.did().as_str(), peer.did().as_str()]).unwrap();
+        let dids = [agent.did(), peer.did()];
+        let jwks = jwks_from_dids(dids.iter().map(String::as_str)).unwrap();
+        let pem = agent.to_pkcs8_pem().unwrap();
+        let auth = SlimAuth::Did {
+            signing_pem: pem.clone(),
+            did: agent.did(),
+            members: SlimMembers::AllowList { jwks: jwks.clone() },
+            tokens: DidTokens::SlimJwt,
+        };
+
         let (p, v) = auth.configs(&name).unwrap();
         assert!(matches!(p, IdentityProviderConfig::Jwt { .. }));
         assert!(matches!(v, IdentityVerifierConfig::Jwt { .. }));
+        assert_eq!(p, config::did_provider_config(&pem, &agent.did(), None));
+        assert_eq!(v, config::did_verifier_config(&jwks, None));
     }
 
+    /// agntcy/shadi#630: closed admission signs the same DID-JWTs as open
+    /// admission, so the two accept each other's tokens.
     #[test]
-    fn allow_list_configs_are_the_did_provider_and_member_jwks_verifier() {
+    fn closed_auth_signs_did_jwts_over_the_member_allow_list() {
         let agent = AgentIdentity::generate().unwrap();
         let peer = AgentIdentity::generate().unwrap();
         let name = Name::from_string("org/ns/app".to_string()).unwrap();
@@ -678,16 +725,19 @@ mod tests {
         let auth = SlimAuth::did(&agent, dids.iter().map(String::as_str)).unwrap();
         let jwks = jwks_from_dids(dids.iter().map(String::as_str)).unwrap();
         match &auth {
-            SlimAuth::Did { members, .. } => {
-                assert_eq!(members, &SlimMembers::AllowList { jwks: jwks.clone() })
+            SlimAuth::Did {
+                members, tokens, ..
+            } => {
+                assert_eq!(members, &SlimMembers::AllowList { jwks });
+                assert_eq!(*tokens, DidTokens::DidKey);
             }
             SlimAuth::SharedSecret(_) => panic!("expected DID auth"),
         }
-
-        let (p, v) = auth.configs(&name).unwrap();
-        let pem = agent.to_pkcs8_pem().unwrap();
-        assert_eq!(p, config::did_provider_config(&pem, &agent.did(), None));
-        assert_eq!(v, config::did_verifier_config(&jwks, None));
+        match auth.configs(&name) {
+            Err(IdentityError::Config(msg)) => assert!(msg.contains("create_app"), "{msg}"),
+            Err(e) => panic!("expected a config error, got {e:?}"),
+            Ok(_) => panic!("DID-JWT auth must not yield a stock config pair"),
+        }
     }
 
     #[test]
@@ -1023,7 +1073,7 @@ mod tests {
     #[test]
     fn parse_slim_admission_rejects_anything_else_naming_the_variable() {
         for raw in [
-            "opne",
+            "open-mode",
             "closed",
             "true",
             "1",
@@ -1127,7 +1177,7 @@ mod tests {
         env::remove_var("SLIM_MEMBER_DIDS");
         assert_eq!(slim_admission_from_env().unwrap(), SlimAdmission::Open);
 
-        env::set_var("SHADI_SLIM_ADMISSION", "opne");
+        env::set_var("SHADI_SLIM_ADMISSION", "open-mode");
         let msg = config_msg(slim_admission_from_env());
         assert!(msg.contains("SHADI_SLIM_ADMISSION"), "{msg}");
 
@@ -1190,7 +1240,7 @@ mod tests {
         }
 
         // A bad value surfaces the same way, even with a valid allow-list.
-        env::set_var("SHADI_SLIM_ADMISSION", "opne");
+        env::set_var("SHADI_SLIM_ADMISSION", "open-mode");
         for r in [
             did_auth_from_env("avatar").expect("did mode"),
             require_did_auth_from_env("avatar"),
@@ -1226,7 +1276,7 @@ mod tests {
         }
 
         // Outside DID mode the admission switch is not consulted.
-        env::set_var("SHADI_SLIM_ADMISSION", "opne");
+        env::set_var("SHADI_SLIM_ADMISSION", "open-mode");
         env::set_var("SHADI_SLIM_AUTH", "shared-secret");
         assert!(did_auth_from_env("avatar").is_none());
 
@@ -1424,7 +1474,7 @@ mod tests {
     }
 
     #[test]
-    fn closed_admission_stays_on_the_stock_jwt_configs() {
+    fn closed_admission_builds_a_did_jwt_app_over_its_allow_list() {
         let agent = AgentIdentity::derive(b"seed", "agent-x").unwrap();
         let member = AgentIdentity::derive(b"seed", "peer").unwrap().did();
         let name = Name::from_string("org/ns/closed".to_string()).unwrap();
@@ -1437,16 +1487,12 @@ mod tests {
                 auth,
                 SlimAuth::Did {
                     members: SlimMembers::AllowList { .. },
-                    tokens: DidTokens::SlimJwt,
+                    tokens: DidTokens::DidKey,
                     ..
                 }
             ));
-            let (p, v) = auth.configs(&name).unwrap();
-            assert!(matches!(p, IdentityProviderConfig::Jwt { .. }));
-            assert!(matches!(v, IdentityVerifierConfig::Jwt { .. }));
         }
 
-        // Closed creates its app through the stock config pair, as before.
         let service = Service::new("shadi-identity-closed-regression-test".to_string());
         let closed_name = Arc::new(name);
         create_app(&service, closed_name, &auths[0]).expect("closed app is created");
@@ -1517,5 +1563,85 @@ mod tests {
             adapter.verify_key_binding(token, vec![0u8; 32]),
             Err(IdentityCallbackError::PublicKeyMismatch { .. })
         ));
+    }
+
+    #[test]
+    fn agent_key_env_loads_the_derived_identity() {
+        use base64::Engine as _;
+        use std::env;
+        let _guard = crate::auth::lock_slim_auth_env();
+        let derived = AgentIdentity::derive(b"human", "avatar").unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(derived.signing_key_bytes());
+        env::remove_var("SLIM_HUMAN_SEED");
+        env::set_var("SHADI_SLIM_AUTH", "did");
+
+        env::set_var("SHADI_AGENT_KEY", format!("{b64}\n"));
+        let id = agent_identity_from_env("other-name").expect("key loads");
+        assert_eq!(id.did(), derived.did());
+
+        env::remove_var("SHADI_SLIM_AUTH");
+        assert!(agent_identity_from_env("avatar").is_err());
+        env::set_var("SHADI_SLIM_AUTH", "did");
+
+        env::set_var("SLIM_HUMAN_SEED", "human");
+        let err = agent_identity_from_env("avatar").err().expect("rejected");
+        assert!(matches!(err, IdentityError::Config(_)));
+        assert!(!err.to_string().contains(&b64));
+        env::remove_var("SLIM_HUMAN_SEED");
+
+        let short = base64::engine::general_purpose::STANDARD.encode([7u8; 16]);
+        for bad in ["not*base64*secret", short.as_str()] {
+            env::set_var("SHADI_AGENT_KEY", bad);
+            let err = agent_identity_from_env("avatar").err().expect("rejected");
+            assert!(matches!(err, IdentityError::Config(_)));
+            assert!(!err.to_string().contains(bad), "{err}");
+        }
+
+        env::remove_var("SHADI_AGENT_KEY");
+        env::remove_var("SHADI_SLIM_AUTH");
+    }
+
+    #[test]
+    fn blank_human_seed_is_unset_so_an_injected_key_is_not_a_conflict() {
+        use base64::Engine as _;
+        use std::env;
+        let _guard = crate::auth::lock_slim_auth_env();
+        let derived = AgentIdentity::derive(b"human", "avatar").unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(derived.signing_key_bytes());
+        env::set_var("SHADI_SLIM_AUTH", "did");
+        env::set_var("SHADI_AGENT_KEY", &b64);
+
+        for blank in ["", "  "] {
+            env::set_var("SLIM_HUMAN_SEED", blank);
+            let id = agent_identity_from_env("avatar").expect("blank seed is unset");
+            assert_eq!(id.did(), derived.did());
+        }
+
+        env::remove_var("SHADI_AGENT_KEY");
+        env::set_var("SLIM_HUMAN_SEED", "");
+        let err = agent_identity_from_env("avatar").err().expect("nothing set");
+        assert!(matches!(err, IdentityError::Config(_)));
+        env::remove_var("SLIM_HUMAN_SEED");
+        env::remove_var("SHADI_SLIM_AUTH");
+    }
+
+    #[test]
+    fn blank_agent_key_env_is_unset() {
+        use std::env;
+        let _guard = crate::auth::lock_slim_auth_env();
+        env::set_var("SHADI_SLIM_AUTH", "did");
+        env::set_var("SLIM_HUMAN_SEED", "human");
+        let expected = AgentIdentity::derive(b"human", "avatar").unwrap().did();
+        for blank in ["", "  \n"] {
+            env::set_var("SHADI_AGENT_KEY", blank);
+            assert_eq!(agent_identity_from_env("avatar").unwrap().did(), expected);
+        }
+
+        env::set_var("SHADI_AGENT_KEY", "");
+        env::remove_var("SLIM_HUMAN_SEED");
+        assert!(agent_identity_from_env("avatar").is_err());
+
+        env::remove_var("SHADI_AGENT_KEY");
+        env::remove_var("SHADI_SLIM_AUTH");
     }
 }

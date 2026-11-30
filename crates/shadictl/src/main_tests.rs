@@ -1583,7 +1583,7 @@
         let key = unique_key("delete/me");
         test_store_put(&key, b"value");
 
-        let store = default_secret_store();
+        let store = open_default_store();
         store.delete(&key).expect("delete key");
 
         assert!(test_store_get(&key).is_none());
@@ -2692,7 +2692,7 @@
         ];
         assert_eq!(run_cli(cli), ExitCode::from(0));
 
-        let store = default_secret_store();
+        let store = open_default_store();
         store
             .delete(&format!("agents/{}/public", agent_name))
             .expect("delete public key");
@@ -2734,7 +2734,7 @@
         ];
         assert_eq!(run_cli(cli), ExitCode::from(0));
 
-        let store = default_secret_store();
+        let store = open_default_store();
         store
             .delete(&format!("agents/{}/did", agent_name))
             .expect("delete did");
@@ -3776,6 +3776,139 @@
         )
         .unwrap_err();
         assert!(err.contains("keychain lookup failed"));
+    }
+
+    #[test]
+    fn lookup_failure_names_the_store_error_unless_the_key_is_just_missing() {
+        use agent_secrets::SecretError;
+
+        let message = || "keychain lookup failed for seed/key".to_string();
+        assert_eq!(
+            lookup_failure(message(), &SecretError::InvalidInput),
+            "keychain lookup failed for seed/key"
+        );
+        for (err, shown) in [
+            (SecretError::NotAuthorized, "not authorized"),
+            (SecretError::StorageFailure, "storage failure"),
+            (SecretError::StoreNotFound, "secret store not found"),
+            (SecretError::NotSupported, "operation not supported"),
+        ] {
+            assert_eq!(
+                lookup_failure(message(), &err),
+                format!("keychain lookup failed for seed/key: {shown}")
+            );
+        }
+    }
+
+    #[test]
+    fn read_seed_input_names_a_missing_keyring() {
+        let key = unique_key("seed/no-keyring");
+        test_store_fail_get(&key, || agent_secrets::SecretError::StoreNotFound);
+        let err = read_seed_input("--human-secret", Some(&key), None).unwrap_err();
+        assert_eq!(err, format!("keychain lookup failed for {key}: secret store not found"));
+    }
+
+    #[test]
+    fn read_openpgp_input_names_a_wrong_keyring_password() {
+        let key = unique_key("openpgp/wrong-password");
+        test_store_fail_get(&key, || agent_secrets::SecretError::NotAuthorized);
+        let err = read_openpgp_input("--key", Some(&key), None).unwrap_err();
+        assert_eq!(err, format!("keychain lookup failed for {key}: not authorized"));
+    }
+
+    #[test]
+    fn read_openpgp_input_keeps_the_plain_message_for_a_missing_key() {
+        let key = unique_key("openpgp/just-missing");
+        let err = read_openpgp_input("--key", Some(&key), None).unwrap_err();
+        assert_eq!(err, format!("keychain lookup failed for {key}"));
+    }
+
+    #[test]
+    fn resolve_ssh_passphrase_names_a_missing_keyring() {
+        let key = unique_key("ssh/no-keyring");
+        test_store_fail_get(&key, || agent_secrets::SecretError::StoreNotFound);
+        let err = resolve_ssh_passphrase(Some(&key)).unwrap_err();
+        assert_eq!(err, format!("keychain lookup failed for {key}: secret store not found"));
+    }
+
+    #[test]
+    fn resolve_memory_key_names_a_wrong_keyring_password() {
+        let key_name = unique_key("memory/wrong-password");
+        test_store_fail_get(&key_name, || agent_secrets::SecretError::NotAuthorized);
+        let cli = MemoryCli {
+            db: PathBuf::from("unused.db"),
+            key: None,
+            key_name: key_name.clone(),
+            command: MemoryCommand::Init,
+        };
+        let err = resolve_memory_key(&cli).unwrap_err();
+        assert_eq!(err, format!("missing SHADI key: {key_name}: not authorized"));
+    }
+
+    #[test]
+    fn resolve_memory_key_keeps_the_plain_message_for_a_missing_key() {
+        let key_name = unique_key("memory/just-missing");
+        let cli = MemoryCli {
+            db: PathBuf::from("unused.db"),
+            key: None,
+            key_name: key_name.clone(),
+            command: MemoryCommand::Init,
+        };
+        let err = resolve_memory_key(&cli).unwrap_err();
+        assert_eq!(err, format!("missing SHADI key: {key_name}"));
+    }
+
+    #[test]
+    fn delete_secret_names_the_store_error() {
+        let _guard = lock_test_env();
+        let key = unique_key("secops/delete-storage-failure");
+        test_store_put(&key, b"value");
+        test_store_fail_delete(&key);
+
+        let err = run_delete_secret(DeleteSecretArgs { key: key.clone() }).unwrap_err();
+        assert_eq!(err, format!("keychain delete failed for {key}: storage failure"));
+
+        test_store_clear_failures();
+    }
+
+    #[test]
+    fn verify_agent_identity_names_a_missing_keyring() {
+        let dir = temp_dir();
+        let seed = dir.path().join("seed.bin");
+        std::fs::write(&seed, [7u8; 32]).expect("write seed");
+        let prefix = unique_key("verify/no-keyring");
+        let public_key = format!("{prefix}/a/public");
+        test_store_fail_get(&public_key, || agent_secrets::SecretError::StoreNotFound);
+
+        let err = run_verify_agent_identity(VerifyAgentIdentityArgs {
+            source: HumanIdentitySource::Seed,
+            human_key_ref: None,
+            input: Some(seed),
+            agent_name: "a".to_string(),
+            prefix,
+            ssh_passphrase_secret: None,
+            public_key_key: None,
+            did_key: None,
+            human_did_key: None,
+            require_human_binding: false,
+        })
+        .unwrap_err();
+        assert_eq!(err, format!("keychain lookup failed for {public_key}: secret store not found"));
+    }
+
+    #[test]
+    fn put_key_stores_through_the_secret_store() {
+        let dir = temp_dir();
+        let input = dir.path().join("human.asc");
+        std::fs::write(&input, b"human-seed").expect("write input");
+        let key = unique_key("putkey/human");
+
+        run_put_key(PutKeyArgs {
+            key: key.clone(),
+            input,
+        })
+        .expect("put-key");
+        assert_eq!(test_store_get(&key).as_deref(), Some(&b"human-seed"[..]));
     }
 
     #[test]

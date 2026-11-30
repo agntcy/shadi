@@ -19,7 +19,8 @@ use agentbridge::{
         profile::{bundled_profile_ids, load_profile, ProfileAdapter},
     },
     bounded_task_store::{
-        BoundedTaskStore, DEFAULT_PARKED_TTL, DEFAULT_TASK_CAPACITY, PARKED_OWNER_METADATA_KEY,
+        refuse_push_config, BoundedTaskStore, DEFAULT_PARKED_TTL, DEFAULT_TASK_CAPACITY,
+        PARKED_OWNER_METADATA_KEY,
     },
     dir_registry::DirError,
     local_registry::{LocalAdapterRecord, LocalAdapterRegistry},
@@ -370,6 +371,20 @@ fn start_listeners(
     // Everything a reader elsewhere is told to dial, as against `slim_endpoint`
     // below, which is only how this process reaches its own node.
     let advertised = listeners.advertised_slim();
+    let a2a_interface = a2a_listen.map(card_interface_url);
+    warn_on_unreachable_locators(
+        &[("SLIM node", advertised), ("A2A interface", a2a_interface.as_deref())]
+            .into_iter()
+            .filter_map(|(name, addr)| addr.map(|addr| (name, addr)))
+            .collect::<Vec<_>>(),
+        &[
+            ("the A2A listener", a2a_listen),
+            ("the Directory it's published to", dir_publish.as_ref().map(|opts| opts.server)),
+        ]
+        .into_iter()
+        .filter_map(|(name, addr)| addr.map(|addr| (name, addr)))
+        .collect::<Vec<_>>(),
+    );
     // Don't announce an instance that can't start: the A2A address must be
     // free. Unannounced, SLIM still serves when a second listener fails.
     if let Some(listen) = a2a_listen.filter(|_| super::announce::enabled()) {
@@ -511,6 +526,42 @@ fn best_effort_did(agent_id: &str) -> Option<String> {
         .map(|i| i.did())
 }
 
+/// Names the DID a listener for `agent_id` signs as, and refuses to start when
+/// another live local listener already holds that DID under a different name.
+/// Nothing ties an injected `SHADI_AGENT_KEY` to `agent_id`, so a key
+/// provisioned for another agent would otherwise make this one answer as it.
+fn check_own_did(
+    agent_id: &str,
+    did: &str,
+    registry: &LocalAdapterRegistry,
+    own_pid: u32,
+) -> Result<(), String> {
+    let source = if std::env::var("SHADI_AGENT_KEY").is_ok_and(|k| !k.trim().is_empty()) {
+        "key from SHADI_AGENT_KEY"
+    } else {
+        "key derived from SLIM_HUMAN_SEED"
+    };
+    eprintln!("[agentbridge] '{agent_id}' signs as {did} ({source})");
+    let live = match registry.list_live() {
+        Ok(live) => live,
+        Err(err) => {
+            eprintln!("[agentbridge] local registry: {err}");
+            return Ok(());
+        }
+    };
+    match live
+        .iter()
+        .find(|r| r.did == did && r.name != agent_id && r.pid != own_pid)
+    {
+        Some(other) => Err(format!(
+            "'{agent_id}' would sign as {did}, which the live '{}' listener (pid {}) already \
+             uses; check that SHADI_AGENT_KEY holds the key provisioned for '{agent_id}'",
+            other.name, other.pid
+        )),
+        None => Ok(()),
+    }
+}
+
 // ─── SLIM A2A listener ────────────────────────────────────────────────────────
 
 struct AgentBridgeExecutor {
@@ -617,7 +668,8 @@ fn relayed_reason(session_peer: &SessionPeer, did: &str) -> Option<String> {
 fn preview(s: &str, max: usize) -> String {
     let first_line = s.lines().find(|l| !l.trim().is_empty()).unwrap_or(s);
     if first_line.len() > max {
-        format!("{}…", &first_line[..max])
+        let end = first_line.floor_char_boundary(max);
+        format!("{}…", &first_line[..end])
     } else {
         first_line.to_string()
     }
@@ -1241,6 +1293,7 @@ impl RequestHandler for AgentBridgeRequestHandler {
         req: SendMessageRequest,
     ) -> Result<SendMessageResponse, A2AError> {
         self.ready.notify_waiters();
+        refuse_push_config(&req)?;
         // Admission is the executor's job now: the handler creates the task
         // before calling it, so a message that fails the DID gate still leaves
         // a task the client can fetch and resume.
@@ -1253,6 +1306,7 @@ impl RequestHandler for AgentBridgeRequestHandler {
         req: SendMessageRequest,
     ) -> Result<BoxStream<'static, Result<StreamResponse, A2AError>>, A2AError> {
         self.ready.notify_waiters();
+        refuse_push_config(&req)?;
         // See send_message: the executor gates the message, so the task exists
         // in the store either way.
         self.inner.send_streaming_message(params, req).await
@@ -1782,6 +1836,14 @@ fn open_listener_app(
         shadi_identity::SlimAuth::Did { did, .. } => did.clone(),
         shadi_identity::SlimAuth::SharedSecret(_) => String::new(),
     };
+    if !did.is_empty() {
+        check_own_did(
+            agent_id,
+            &did,
+            &LocalAdapterRegistry::from_env(),
+            std::process::id(),
+        )?;
+    }
     let name = agentbridge::member_source::peer_slim_name(agent_id, Some(&did));
     let name_ref = Arc::new(parse_name(&name)?);
     let app =
@@ -2227,6 +2289,78 @@ fn is_loopback_addr(addr: &SocketAddr) -> bool {
     addr.ip().is_loopback()
 }
 
+/// Whether `ip` is reachable only from this machine or its local link:
+/// loopback, or link-local (`169.254.0.0/16`, `fe80::/10`). Neither survives
+/// a hop to wherever a caller reached a published card from.
+fn is_local_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_link_local(),
+        std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.segments()[0] & 0xffc0 == 0xfe80,
+    }
+}
+
+/// Whether `locator` (scheme-optional, `host:port`, a bare host, or
+/// `localhost` in any of those forms) names a local-only address.
+/// `SocketAddr`'s own parser already takes `[::1]:port`; a bracketed literal
+/// with no port, or `localhost` itself, need the bracket/port stripped first.
+fn names_local_host(locator: &str) -> bool {
+    let authority = locator
+        .split_once("://")
+        .map_or(locator, |(_, rest)| rest)
+        .trim_end_matches('/');
+    if let Ok(addr) = authority.parse::<SocketAddr>() {
+        return is_local_ip(addr.ip());
+    }
+    if let Ok(ip) = authority.parse::<std::net::IpAddr>() {
+        return is_local_ip(ip);
+    }
+    let host = match authority.rsplit_once(']') {
+        Some((before, _after)) => before.trim_start_matches('['),
+        None => authority.rsplit_once(':').map_or(authority, |(host, _port)| host),
+    };
+    host.parse::<std::net::IpAddr>().is_ok_and(is_local_ip) || host.eq_ignore_ascii_case("localhost")
+}
+
+/// Warn when something this agent publishes names a loopback/link-local
+/// address while something a caller already had to reach to learn about it —
+/// the A2A listener's own bind address, or the Directory server it's
+/// published to — is not: whoever got that far isn't on this host, and the
+/// local address is no use to them.
+///
+/// Silent whenever every address involved is local too, which is the
+/// ordinary local-only setup (demos included) and needs no special-casing:
+/// `--dir-announce` is never treated as a front door, since its descriptor
+/// directory is read from the same host it's written on, loopback and all.
+fn warn_on_unreachable_locators(locators: &[(&str, &str)], front_doors: &[(&str, &str)]) {
+    let mut messages = Vec::new();
+    warn_on_unreachable_locators_into(locators, front_doors, &mut messages);
+    for message in messages {
+        eprintln!("[agentbridge] warning: {message}");
+    }
+}
+
+/// `warn_on_unreachable_locators`, collecting messages instead of printing
+/// them, so the condition is testable without capturing stderr.
+fn warn_on_unreachable_locators_into(
+    locators: &[(&str, &str)],
+    front_doors: &[(&str, &str)],
+    messages: &mut Vec<String>,
+) {
+    let Some(&(door_name, door_addr)) = front_doors.iter().find(|(_, addr)| !names_local_host(addr))
+    else {
+        return;
+    };
+    for &(locator_name, locator_addr) in locators {
+        if names_local_host(locator_addr) {
+            messages.push(format!(
+                "the {locator_name} advertises {locator_addr}, which only this machine can \
+                 reach, but {door_name} ({door_addr}) is not — a caller that reaches {door_name} \
+                 to read this card can't dial {locator_addr} back"
+            ));
+        }
+    }
+}
+
 /// The URL the card advertises for the `--a2a-listen` interface, which the
 /// dir-runtime locators repeat so the two agree.
 fn card_interface_url(listen: &str) -> String {
@@ -2326,6 +2460,12 @@ fn run_unicast_listener(
     let did = shadi_identity::agent_identity_from_env(agent_id)
         .map_err(|e| format!("A2A {} auth error: {e}", a2a_binding.as_protocol_binding()))?
         .did();
+    check_own_did(
+        agent_id,
+        &did,
+        &LocalAdapterRegistry::from_env(),
+        std::process::id(),
+    )?;
 
     let a2a_url = advertised_a2a_url(listen);
 
@@ -2835,6 +2975,12 @@ mod tests {
     }
 
     #[test]
+    fn preview_truncates_at_a_utf8_boundary() {
+        assert_eq!(preview("café menu", 4), "caf…");
+        assert_eq!(preview("café menu", 5), "café…");
+    }
+
+    #[test]
     fn parse_next_peer_reads_last_next_and_ignores_done() {
         assert_eq!(
             parse_next_peer("REPLACE 5\nv\nNEXT copilot\n").as_deref(),
@@ -3068,6 +3214,31 @@ test push ... FAILED
     }
 
     #[test]
+    fn a_did_held_by_another_live_listener_is_refused() {
+        let (dir, registry) = scratch_registry();
+        let _lease = registry
+            .publish(&handoff_record(
+                "codex",
+                "did:key:zCodex",
+                "",
+                "http://127.0.0.1:50153",
+            ))
+            .unwrap();
+        let other_pid = std::process::id().wrapping_add(1);
+
+        let err = check_own_did("claude", "did:key:zCodex", &registry, other_pid)
+            .expect_err("codex's DID");
+        assert!(err.contains("'codex'"), "{err}");
+        assert!(err.contains("SHADI_AGENT_KEY"), "{err}");
+        check_own_did("claude", "did:key:zClaude", &registry, other_pid).expect("own DID");
+        check_own_did("codex", "did:key:zCodex", &registry, other_pid).expect("same name");
+        check_own_did("claude", "did:key:zCodex", &registry, std::process::id())
+            .expect("this process's own lease");
+        drop(_lease);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn resolve_handoff_target_falls_back_to_slim_when_peer_is_unlisted() {
         let (dir, registry) = scratch_registry();
         let target = resolve_handoff_target("claude-code", Some("127.0.0.1:47357"), &registry)
@@ -3169,7 +3340,7 @@ test push ... FAILED
         }
 
         // A bad value stops startup, with or without an allow-list.
-        for bad in ["opne", "closed", "true", "1", "Open1", "yes"] {
+        for bad in ["open-mode", "closed", "true", "1", "Open1", "yes"] {
             for members in [None, Some(DID)] {
                 let _env = crate::commands::AdmissionEnv::set(Some(bad), members);
                 let err = listener_admission().unwrap_err();
@@ -3602,6 +3773,73 @@ test push ... FAILED
         let err = task_rpc_error(&silent_handler_with(false), "get_task").await;
         let err = err.expect("get_task on a missing task must not succeed");
         assert_eq!(err.code, error_code::TASK_NOT_FOUND, "{err}");
+    }
+
+    fn push_request() -> SendMessageRequest {
+        let mut request = sample_request("plain task");
+        request.configuration = Some(
+            serde_json::from_value(serde_json::json!({
+                "taskPushNotificationConfig": { "url": "https://example.invalid/hook" }
+            }))
+            .unwrap(),
+        );
+        request
+    }
+
+    /// agntcy/shadi#629: a push config failed only after the task was stored,
+    /// and the orphaned `Submitted` task was never evicted.
+    #[tokio::test]
+    async fn a_push_config_is_refused_before_a_task_is_stored() {
+        let handler = silent_handler();
+        let params = A2AServiceParams::default();
+        let err = handler
+            .send_message(&params, push_request())
+            .await
+            .expect_err("send_message must refuse a push config");
+        assert_eq!(err.code, error_code::PUSH_NOTIFICATION_NOT_SUPPORTED);
+        let err = handler
+            .send_streaming_message(&params, push_request())
+            .await
+            .err()
+            .expect("send_streaming_message must refuse a push config");
+        assert_eq!(err.code, error_code::PUSH_NOTIFICATION_NOT_SUPPORTED);
+
+        let stored = handler
+            .inner
+            .list_tasks(
+                &params,
+                ListTasksRequest {
+                    context_id: None,
+                    status: None,
+                    page_size: None,
+                    page_token: None,
+                    history_length: None,
+                    status_timestamp_after: None,
+                    include_artifacts: None,
+                    tenant: None,
+                },
+            )
+            .await
+            .expect("list the store");
+        assert!(stored.tasks.is_empty(), "{:?}", stored.tasks);
+    }
+
+    /// The #629 lockout: more push requests than the store holds, then a plain
+    /// message, which must still get a task.
+    #[tokio::test]
+    async fn push_requests_cannot_fill_the_task_store() {
+        let handler = silent_handler();
+        let params = A2AServiceParams::default();
+        for _ in 0..=DEFAULT_TASK_CAPACITY.get() {
+            handler
+                .send_message(&params, push_request())
+                .await
+                .expect_err("a push config is refused");
+        }
+        handler
+            .send_message(&params, sample_request("plain task"))
+            .await
+            .expect("a plain message still gets a task");
     }
 
     #[tokio::test]
@@ -5445,6 +5683,92 @@ test push ... FAILED
             ..listeners
         };
         assert_eq!(none.advertised_slim(), None);
+    }
+
+    #[test]
+    fn names_local_host_covers_loopback_link_local_and_localhost_in_every_form() {
+        for local in [
+            "127.0.0.1:47660",
+            "127.0.0.1",
+            "localhost:8888",
+            "localhost",
+            "LOCALHOST",
+            "[::1]:47357",
+            "[::1]",
+            "::1",
+            "169.254.1.2:9000",
+            "[fe80::1]:9000",
+            "http://127.0.0.1:47660",
+            "https://localhost:8888/",
+        ] {
+            assert!(names_local_host(local), "{local} should be local");
+        }
+        for networked in [
+            "slim.example.org:443",
+            "https://slim.example.org:443",
+            "prod.gateway.ads.outshift.io:443",
+            "10.0.0.5:47660",
+            "203.0.113.7:8080",
+            "0.0.0.0:8080",
+            "[::]:8080",
+        ] {
+            assert!(!names_local_host(networked), "{networked} should not be local");
+        }
+    }
+
+    /// The scenario #616 reported: a loopback SLIM node reused as-is in a
+    /// record published to a real Directory.
+    #[test]
+    fn warns_when_the_slim_node_is_loopback_but_the_directory_is_not() {
+        let mut messages = Vec::new();
+        warn_on_unreachable_locators_into(
+            &[("SLIM node", "127.0.0.1:47660")],
+            &[("the Directory it's published to", "prod.gateway.ads.outshift.io:443")],
+            &mut messages,
+        );
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(messages[0].contains("127.0.0.1:47660"), "{messages:?}");
+        assert!(messages[0].contains("prod.gateway.ads.outshift.io:443"), "{messages:?}");
+    }
+
+    /// The `dir-group-discovery.md` demo: a loopback SLIM node published to a
+    /// loopback Directory. Both are local, so nothing is wrong and nothing
+    /// should warn — the false positive a flag-gated rule would produce.
+    #[test]
+    fn stays_silent_when_the_directory_is_loopback_too() {
+        let mut messages = Vec::new();
+        warn_on_unreachable_locators_into(
+            &[("SLIM node", "127.0.0.1:47660")],
+            &[("the Directory it's published to", "localhost:8888")],
+            &mut messages,
+        );
+        assert!(messages.is_empty(), "{messages:?}");
+    }
+
+    /// #616's highest-rated case: no `--dir` flag at all, a card merely
+    /// served and probed over a non-loopback A2A listener.
+    #[test]
+    fn warns_when_a_card_probed_over_a_networked_a2a_listener_carries_a_loopback_slim_node() {
+        let mut messages = Vec::new();
+        warn_on_unreachable_locators_into(
+            &[("SLIM node", "127.0.0.1:47660")],
+            &[("the A2A listener", "0.0.0.0:8080")],
+            &mut messages,
+        );
+        assert_eq!(messages.len(), 1, "{messages:?}");
+    }
+
+    /// A routable node is never the problem: only a local front door with a
+    /// local-only published address is checked for, not the reverse.
+    #[test]
+    fn a_networked_slim_node_is_never_flagged_by_a_loopback_front_door() {
+        let mut messages = Vec::new();
+        warn_on_unreachable_locators_into(
+            &[("SLIM node", "slim.example.org:443")],
+            &[("the A2A listener", "127.0.0.1:0")],
+            &mut messages,
+        );
+        assert!(messages.is_empty(), "{messages:?}");
     }
 
     #[test]

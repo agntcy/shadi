@@ -18,9 +18,9 @@
 //!
 //! To admit a new task when full, it evicts the task that finished earliest,
 //! else the earliest-parked task nobody can resume, else the earliest-parked
-//! resumable one. It never evicts a running task: when every task is running,
-//! `create` fails instead. A flood of unsigned messages therefore only ever
-//! displaces its own kind.
+//! resumable one. It never evicts a `Working` task: when every task is
+//! `Working`, `create` fails instead. A flood of unsigned messages therefore
+//! only ever displaces its own kind.
 //!
 //! A resumable park the listener stamped with its owner's DID (see
 //! [`PARKED_OWNER_METADATA_KEY`]) also counts against that owner: past
@@ -29,7 +29,13 @@
 //!
 //! An `AuthRequired` task also expires once it has been parked for longer than
 //! the parked TTL, and from then on reads as a task that never existed.
-//! `InputRequired` does not expire, as it may be waiting on a human.
+//! `InputRequired` does not expire, as it may be waiting on a human. Neither
+//! does `Working`: the executor is actively on it, and evicting it would
+//! silently lose that work. `Submitted` (and the protobuf default,
+//! `Unspecified`) expire the same way `AuthRequired` does: the executor
+//! should pick a task up almost immediately, so one still `Submitted` past the
+//! TTL did not — most likely because whatever stored it failed before the
+//! executor ran (agntcy/shadi#629), not because it is merely queued.
 //!
 //! Apart from eviction and expiry, the semantics are `InMemoryTaskStore`'s.
 //! The parity test below runs the same operations against both stores and
@@ -41,7 +47,9 @@ use std::num::NonZeroUsize;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-use a2a::{A2AError, ListTasksRequest, ListTasksResponse, Task, TaskId, TaskState};
+use a2a::{
+    A2AError, ListTasksRequest, ListTasksResponse, SendMessageRequest, Task, TaskId, TaskState,
+};
 use a2a_server::pagination::resolve_page_size;
 use a2a_server::task_store::{StoredTask, TaskVersion};
 use a2a_server::TaskStore;
@@ -89,6 +97,23 @@ pub const DEFAULT_PARKED_TTL: Duration = {
     Duration::from_secs(longest.unsigned_abs() + PARKED_TTL_GRACE_SECS)
 };
 
+/// Refuses a message that asks for push notifications. A handler without a
+/// push config store calls it before `DefaultRequestHandler`, which stores the
+/// new task as `Submitted` before it saves the push config: without this
+/// refusal the request fails and leaves behind a task stuck `Submitted`,
+/// which [`Entry::expired`] now reaps instead of holding forever
+/// (agntcy/shadi#629).
+pub fn refuse_push_config(req: &SendMessageRequest) -> Result<(), A2AError> {
+    if req
+        .configuration
+        .as_ref()
+        .is_some_and(|c| c.task_push_notification_config.is_some())
+    {
+        return Err(A2AError::push_notification_not_supported());
+    }
+    Ok(())
+}
+
 /// A [`TaskStore`] holding at most `capacity` tasks.
 ///
 /// The bound is enforced in `create` only. Apart from that eviction, a task
@@ -119,6 +144,10 @@ struct Entry {
     stored: StoredTask,
     /// Set while the task is parked.
     parked: Option<Parked>,
+    /// When `create` stored this task, for the `Submitted`/`Unspecified`
+    /// branch of [`Entry::expired`]. Unlike `Parked::since`, this never
+    /// resets: the task has made no progress at all since.
+    created_at: Instant,
 }
 
 /// When a task last entered a parked state.
@@ -136,9 +165,9 @@ struct Parked {
 
 impl BoundedTaskStore {
     /// An empty store that holds at most `capacity` tasks, and drops an
-    /// `AuthRequired` task once it has been parked for longer than
-    /// `parked_ttl`. The type rules out a zero capacity, which could hold no
-    /// task at all.
+    /// `AuthRequired` task once it has been parked, or a `Submitted` task
+    /// once it has sat unstarted, for longer than `parked_ttl`. The type
+    /// rules out a zero capacity, which could hold no task at all.
     pub fn new(capacity: NonZeroUsize, parked_ttl: Duration) -> Self {
         Self::with_clock(capacity, parked_ttl, Instant::now)
     }
@@ -171,14 +200,22 @@ impl BoundedTaskStore {
 }
 
 impl Entry {
-    /// Whether the task is `AuthRequired` and has been parked for longer than
-    /// `ttl`. At exactly `ttl` it is still kept.
+    /// Whether the task is nobody's to come back to anymore: `AuthRequired`
+    /// and parked longer than `ttl`, or `Submitted`/`Unspecified` — stored but
+    /// never picked up by the executor — for longer than `ttl`. `Working` and
+    /// the finished states never expire by age. At exactly `ttl` it is still
+    /// kept.
     fn expired(&self, now: Instant, ttl: Duration) -> bool {
-        self.stored.task.status.state == TaskState::AuthRequired
-            && self
+        match self.stored.task.status.state {
+            TaskState::AuthRequired => self
                 .parked
                 .as_ref()
-                .is_some_and(|parked| now.saturating_duration_since(parked.since) > ttl)
+                .is_some_and(|parked| now.saturating_duration_since(parked.since) > ttl),
+            TaskState::Submitted | TaskState::Unspecified => {
+                now.saturating_duration_since(self.created_at) > ttl
+            }
+            _ => false,
+        }
     }
 }
 
@@ -271,12 +308,13 @@ impl Tasks {
 impl TaskStore for BoundedTaskStore {
     /// Stores `task` as version 1.
     ///
-    /// When the store is full, the expired tasks are already gone, and one
-    /// more task is evicted: the one that finished earliest, else the one
-    /// parked earliest. If every task is running, nothing is evicted and this
+    /// When the store is full, the expired tasks — including any `Submitted`
+    /// one stale past the TTL — are already gone, and one more task is
+    /// evicted: the one that finished earliest, else the one parked earliest.
+    /// If every remaining task is `Working`, nothing is evicted and this
     /// fails with `INTERNAL_ERROR`. Of the A2A codes, `INVALID_REQUEST` would
     /// blame the caller, who sent a valid task, and none names a full store.
-    /// Evicting a running task would silently lose its work. The failure is
+    /// Evicting a `Working` task would silently lose its work. The failure is
     /// the server's, so the detail is logged and the client gets the generic
     /// message.
     async fn create(&self, task: Task) -> Result<TaskVersion, A2AError> {
@@ -303,6 +341,7 @@ impl TaskStore for BoundedTaskStore {
             Entry {
                 stored: StoredTask { task, version: 1 },
                 parked,
+                created_at: now,
             },
         );
         if finished {
@@ -371,7 +410,7 @@ impl TaskStore for BoundedTaskStore {
         // Sorted by id, so that pages are deterministic.
         matching.sort_by(|a, b| a.id.cmp(&b.id));
 
-        // Paging matches `InMemoryTaskStore`: an unparseable token is an
+        // Paging matches `InMemoryTaskStore`: an unparsable token is an
         // error, and a token past the end yields an empty page with no token.
         let page_size = resolve_page_size(req.page_size);
         let start = match &req.page_token {
@@ -1062,6 +1101,83 @@ mod tests {
         assert!(store.get("t1").await.unwrap().is_some());
         clock.advance(Duration::from_nanos(1));
         assert_eq!(store.get("t1").await.unwrap(), None);
+    }
+
+    /// agntcy/shadi#629's lockout: a task stuck `Submitted` by a failure the
+    /// executor never ran for (here, standing in for the push-config request
+    /// `refuse_push_config` now refuses before it is ever stored) ages out
+    /// like a stale `AuthRequired` park instead of sitting forever.
+    #[tokio::test]
+    async fn a_submitted_task_that_never_moved_expires_past_the_ttl() {
+        let clock = TestClock::new();
+        let store = clocked_store(4, &clock);
+        store
+            .create(task("stuck", "c1", TaskState::Submitted))
+            .await
+            .unwrap();
+
+        clock.advance(TTL);
+        assert!(store.get("stuck").await.unwrap().is_some());
+        clock.advance(Duration::from_nanos(1));
+        assert_eq!(store.get("stuck").await.unwrap(), None);
+    }
+
+    /// The protobuf default state expires the same way `Submitted` does.
+    #[tokio::test]
+    async fn an_unspecified_task_that_never_moved_expires_past_the_ttl() {
+        let clock = TestClock::new();
+        let store = clocked_store(4, &clock);
+        store
+            .create(task("stuck", "c1", TaskState::Unspecified))
+            .await
+            .unwrap();
+
+        clock.advance(TTL + Duration::from_nanos(1));
+        assert_eq!(store.get("stuck").await.unwrap(), None);
+    }
+
+    /// Picking the task up at all — moving it to `Working` — is enough to
+    /// stop the clock the same way answering a park does, regardless of how
+    /// long it then legitimately runs.
+    #[tokio::test]
+    async fn a_working_task_never_expires_by_age() {
+        let clock = TestClock::new();
+        let store = clocked_store(4, &clock);
+        create_then_set(&store, "t1", TaskState::Working).await;
+
+        clock.advance(TTL * 1000);
+        assert!(store.get("t1").await.unwrap().is_some());
+    }
+
+    /// The scenario agntcy/shadi#629 asked a regression test for: once a
+    /// capacity-sized batch of requests each leave a task stuck `Submitted`
+    /// (here, created directly, standing in for a push-config request that
+    /// `refuse_push_config` no longer lets reach the store at all), a store
+    /// that only ever evicted finished and parked tasks would reject every
+    /// further request too, exactly as `main` does. Once those stuck tasks
+    /// are older than the TTL, a plain request succeeds again.
+    #[tokio::test]
+    async fn a_store_full_of_tasks_stuck_submitted_recovers_once_they_expire() {
+        let clock = TestClock::new();
+        let store = clocked_store(2, &clock);
+        for id in ["stuck1", "stuck2"] {
+            store
+                .create(task(id, "c1", TaskState::Submitted))
+                .await
+                .unwrap();
+        }
+        let err = store
+            .create(task("plain", "c1", TaskState::Submitted))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, error_code::INTERNAL_ERROR);
+
+        clock.advance(TTL + Duration::from_nanos(1));
+        store
+            .create(task("plain", "c1", TaskState::Submitted))
+            .await
+            .unwrap();
+        assert_eq!(listed_ids(&store).await, ["plain"]);
     }
 
     #[tokio::test]
