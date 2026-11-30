@@ -179,7 +179,7 @@ fn send_and_await(
 }
 
 fn build_core_client_config(endpoint: &str) -> Result<CoreClientConfig, String> {
-    Ok(ClientAccess::from_env(None)?.client_config(endpoint).into())
+    Ok(ClientAccess::from_env(None, endpoint)?.client_config(endpoint).into())
 }
 
 fn split_pair(entry: &str, flag: &str, shape: &str) -> Result<(String, String), String> {

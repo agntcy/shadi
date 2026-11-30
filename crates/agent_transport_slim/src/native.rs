@@ -54,7 +54,8 @@ impl NativeSlimSession {
         let local_name_ref = Arc::new(parse_name(&local_name)?);
         // DID derivation uses the app (last) component of the local name.
         let agent_id = local_name.rsplit('/').next().unwrap_or(&local_name).to_string();
-        let client_config = ClientAccess::from_env(None)?.client_config(&resolve_endpoint());
+        let endpoint = resolve_endpoint();
+        let client_config = ClientAccess::from_env(None, &endpoint)?.client_config(&endpoint);
         let service = Service::new(client_service_name());
 
         let mut connection_id = None;

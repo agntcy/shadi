@@ -324,7 +324,7 @@ impl LiveA2ATaskAdapter {
         task: &TaskEnvelope,
         message: &Message,
     ) -> Result<SendMessageResponse, String> {
-        let access = ClientAccess::from_env(Some(&self.config.agent_id))?;
+        let access = ClientAccess::from_env(Some(&self.config.agent_id), &self.config.endpoint)?;
         let local_prefix = self
             .config
             .local_name
@@ -986,6 +986,7 @@ mod transport_tests {
             identity: None,
             ca: None,
             token_file: Some("/run/token".into()),
+            plaintext: false,
         };
         let config = build_client_config_for_endpoint("node:47357", &access);
         assert_eq!(config.endpoint, "https://node:47357");

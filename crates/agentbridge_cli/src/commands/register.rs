@@ -1442,13 +1442,16 @@ fn require_sandbox_enforced(agent_id: &str, endpoint: &str) -> Result<(), String
     if shadi_sandbox::sandbox_enforced() {
         return Ok(());
     }
+    // The allow-list is enforced per port and reads an entry as `host:port`, so
+    // a scheme-bearing endpoint has to lose it here or the entry looks portless.
+    let allow = super::announce::slim_node(endpoint);
     Err(format!(
         "agentbridge register --slim-endpoint / --a2a-listen requires running under a SHADI sandbox with \
          network blocked by default — a remote-reachable listener must not execute tasks \
          unsandboxed. Launch as:\n\n  \
-         shadictl --net-block --net-allow {endpoint} -- agentbridge register --tool {agent_id} \
+         shadictl --net-block --net-allow {allow} -- agentbridge register --tool {agent_id} \
          --slim-endpoint {endpoint} ...\n  \
-         or: shadictl --net-block --net-allow {endpoint} -- agentbridge register --tool {agent_id} \
+         or: shadictl --net-block --net-allow {allow} -- agentbridge register --tool {agent_id} \
          --a2a-listen {endpoint} ...\n"
     ))
 }
@@ -1563,7 +1566,7 @@ fn run_slim_listener(
         allowed_human_dids().len(),
     )?;
 
-    let access = ClientAccess::from_env(Some(agent_id))?;
+    let access = ClientAccess::from_env(Some(agent_id), endpoint)?;
 
     let service = Service::new(format!(
         "agentbridge-listener-{}-{}",
@@ -2743,6 +2746,14 @@ mod tests {
         assert!(err.contains("shadictl --net-block"));
         assert!(err.contains("--tool copilot"));
         assert!(err.contains("127.0.0.1:47357"));
+
+        let err = require_sandbox_enforced("copilot", "http://slim-dp:46367")
+            .expect_err("must reject when not running under any sandbox");
+        assert!(
+            err.contains("--net-allow slim-dp:46367"),
+            "a scheme-less entry is the only form the allow-list reads: {err}"
+        );
+        assert!(err.contains("--slim-endpoint http://slim-dp:46367"), "{err}");
 
         std::env::set_var(shadi_sandbox::SANDBOX_ACTIVE_ENV, "1");
         std::env::set_var(shadi_sandbox::SANDBOX_NET_BLOCKED_ENV, "0");
@@ -5221,7 +5232,7 @@ test push ... FAILED
     ) {
         open_admission_gate_check(admission, false, allowed_human_dids().len()).unwrap();
         let service = Service::new(format!("echo-listener-{agent_id}"));
-        let access = ClientAccess::from_env(Some(agent_id)).unwrap();
+        let access = ClientAccess::from_env(Some(agent_id), endpoint).unwrap();
         let connection_id = service.connect(access.client_config(endpoint)).unwrap();
         let ListenerApp { app, did, .. } =
             open_listener_app(&service, agent_id, connection_id, admission).unwrap();
@@ -5493,7 +5504,7 @@ test push ... FAILED
 
         let service = Service::new(format!("text-sender-{agent_id}-{}", std::process::id()));
         let sent = (|| -> Result<a2a::SendMessageResponse, String> {
-            let access = ClientAccess::from_env(Some(agent_id))?;
+            let access = ClientAccess::from_env(Some(agent_id), endpoint)?;
             let connection_id = service
                 .connect(access.client_config(endpoint))
                 .map_err(|e| e.to_string())?;

@@ -244,7 +244,7 @@ pub(crate) fn run_a2a_echo_peer(args: SlimA2AEchoPeerArgs) -> Result<(), String>
     let endpoint = resolve_endpoint(args.endpoint.as_deref());
     let auth = resolve_slim_auth(&args.agent_id)?;
     let peer_name = slim_name(&args.agent_id);
-    let client_access = ClientAccess::from_env(Some(&args.agent_id))?;
+    let client_access = ClientAccess::from_env(Some(&args.agent_id), &endpoint)?;
     let server_tls = resolve_server_tls_material()?;
 
     let node_service = if args.start_local_node {
@@ -511,7 +511,7 @@ fn run_a2a_send_once(args: &SlimA2ASendArgs) -> Result<String, String> {
     slim_config::tls::provider::initialize_crypto_provider();
     let endpoint = resolve_endpoint(args.endpoint.as_deref());
     let auth = resolve_slim_auth(&args.agent_id)?;
-    let client_access = ClientAccess::from_env(Some(&args.agent_id))?;
+    let client_access = ClientAccess::from_env(Some(&args.agent_id), &endpoint)?;
     let local_name = slim_name(&args.agent_id);
     let destination = args
         .destination
@@ -601,7 +601,7 @@ fn run_a2a_collaborate_once(args: &SlimA2ACollaborateArgs) -> Result<String, Str
     slim_config::tls::provider::initialize_crypto_provider();
     let endpoint = resolve_endpoint(args.endpoint.as_deref());
     let auth = resolve_slim_auth(&args.agent_id)?;
-    let client_access = ClientAccess::from_env(Some(&args.agent_id))?;
+    let client_access = ClientAccess::from_env(Some(&args.agent_id), &endpoint)?;
     let local_name = slim_name(&args.agent_id);
 
     let peer_names: Vec<Arc<Name>> = args

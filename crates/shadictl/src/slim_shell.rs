@@ -451,7 +451,8 @@ fn default_group_session_config() -> SessionConfig {
 }
 
 fn build_client_config() -> Result<ClientConfig, String> {
-    Ok(ClientAccess::from_env(None)?.client_config(&resolve_endpoint()))
+    let endpoint = resolve_endpoint();
+    Ok(ClientAccess::from_env(None, &endpoint)?.client_config(&endpoint))
 }
 
 fn build_server_config() -> Result<ServerConfig, String> {
