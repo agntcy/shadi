@@ -1931,6 +1931,13 @@ fn conversation_key(sender_did: Option<&str>, context_id: &str) -> String {
 /// and the sealed body inside it must be fresh, addressed to us (when we know
 /// our own DID), and not a replay this sender has already spent.
 ///
+/// Order: unwrap the signature, refuse a relayed message, open the seal
+/// without spending its replay slot, check the binding, then the credential,
+/// and only then spend the slot. Only an admitted message costs a slot; a
+/// flood of untrusted or challenged senders cannot exhaust the replay cache.
+/// A relayed message never reaches the seal, so it never spends the signer's
+/// jti either.
+///
 /// A mesh member that presents another agent's DID fails here — the public key
 /// comes from the claimed `did:key`, not from the caller.
 fn admit_message(
@@ -1940,6 +1947,28 @@ fn admit_message(
     gate: Option<&CredentialGate>,
     task_id: &str,
     session_peer: &SessionPeer,
+) -> MessageAdmission {
+    admit_message_for(
+        message,
+        self_did,
+        replay,
+        gate,
+        task_id,
+        session_peer,
+        &allowed_human_dids(),
+    )
+}
+
+/// [`admit_message`] against an explicit human allow-list, so a test need not
+/// touch the process-global environment variable.
+fn admit_message_for(
+    message: &Message,
+    self_did: Option<&str>,
+    replay: &shadi_identity::ReplayCache,
+    gate: Option<&CredentialGate>,
+    task_id: &str,
+    session_peer: &SessionPeer,
+    allowed_humans: &[String],
 ) -> MessageAdmission {
     let text = extract_text(message);
     if text == "(no text parts)" || !shadi_identity::looks_like_did_proof(text.as_bytes()) {
@@ -1969,7 +1998,9 @@ fn admit_message(
     if let Some(reason) = relayed_reason(session_peer, &verified.did) {
         return MessageAdmission::Forged { reason };
     }
-    let (payload, _hint) = match shadi_identity::Sealed::open(
+    // Checks freshness, audience, and an already-spent jti, but spends no slot
+    // yet: that waits until the message is admitted below.
+    let opened = match shadi_identity::Sealed::open_deferred(
         &verified.payload,
         self_did,
         &verified.did,
@@ -1978,17 +2009,26 @@ fn admit_message(
         Ok(opened) => opened,
         Err(reason) => return MessageAdmission::Refused { reason },
     };
-    match admit_binding(
-        verified.did,
-        &payload,
-        &allowed_human_dids(),
-        now_unix(),
-    ) {
+    let admission = match admit_binding(verified.did, opened.body(), allowed_humans, now_unix()) {
         MessageAdmission::Proven {
             did,
             human_did,
             payload,
         } => admit_credential(did, human_did, payload, gate, task_id),
+        other => other,
+    };
+    // Only an admitted message spends its slot. Anything else (a challenge, a
+    // refusal, a forgery) drops `opened` and leaves the cache untouched, so a
+    // flood of untrusted or challenged senders cannot exhaust it, and the
+    // retry of a challenged message is a fresh envelope anyway. The slot is
+    // spent here, synchronously, before `Proven` reaches the adapter: a
+    // concurrent duplicate of this envelope loses the race and is refused
+    // before the adapter runs.
+    match admission {
+        MessageAdmission::Proven { .. } => match opened.confirm(replay) {
+            Ok(_) => admission,
+            Err(reason) => MessageAdmission::Refused { reason },
+        },
         other => other,
     }
 }
@@ -4806,6 +4846,187 @@ test push ... FAILED
         }
     }
 
+    /// `admit_message` for `text` against `replay`, with `humans` as the allow-list.
+    fn admit_text(
+        text: &str,
+        replay: &shadi_identity::ReplayCache,
+        gate: Option<&CredentialGate>,
+        peer: &SessionPeer,
+        humans: &[String],
+    ) -> MessageAdmission {
+        admit_message_for(
+            &sample_request(text).message,
+            None,
+            replay,
+            gate,
+            "task-1",
+            peer,
+            humans,
+        )
+    }
+
+    /// A sealed envelope `agent` signed carrying a binding from `human`.
+    fn sealed_bound_envelope(
+        human: &shadi_identity::AgentIdentity,
+        agent: &shadi_identity::AgentIdentity,
+        payload: &[u8],
+    ) -> String {
+        let mut inner =
+            shadi_identity::issue_binding(human, &agent.did(), "agent", now_unix() + 300)
+                .expect("issue binding");
+        inner.push(b'\n');
+        inner.extend_from_slice(payload);
+        let envelope = shadi_identity::seal_and_sign(agent, None, &inner, None).unwrap();
+        String::from_utf8(envelope).unwrap()
+    }
+
+    #[test]
+    fn a_flood_of_untrusted_senders_does_not_fill_the_replay_cache() {
+        let replay = shadi_identity::ReplayCache::new(4, 4);
+        let human = shadi_identity::AgentIdentity::generate().unwrap();
+        let humans = [human.did()];
+        // Far more fresh did:key senders than the cache can hold, none bound to
+        // a listed human: each is asked for a binding and spends nothing.
+        for _ in 0..16 {
+            let (_, text) = signed(b"flood");
+            match admit_text(&text, &replay, None, &SessionPeer::NotBound, &humans) {
+                MessageAdmission::AuthRequired { reason, .. } => {
+                    assert!(reason.contains("binding required"), "{reason}")
+                }
+                _ => panic!("an unbound sender must be asked for a binding"),
+            }
+        }
+        // Nor does a sender bound to a human the listener does not admit.
+        let stranger = shadi_identity::AgentIdentity::generate().unwrap();
+        let agent = shadi_identity::AgentIdentity::generate().unwrap();
+        let text = sealed_bound_envelope(&stranger, &agent, b"flood");
+        assert!(matches!(
+            admit_text(&text, &replay, None, &SessionPeer::NotBound, &humans),
+            MessageAdmission::Forged { .. }
+        ));
+
+        let trusted = shadi_identity::AgentIdentity::generate().unwrap();
+        let text = sealed_bound_envelope(&human, &trusted, b"real prompt");
+        match admit_text(&text, &replay, None, &SessionPeer::NotBound, &humans) {
+            MessageAdmission::Proven {
+                did,
+                human_did,
+                payload,
+            } => {
+                assert_eq!(did, trusted.did());
+                assert_eq!(human_did.as_deref(), Some(human.did().as_str()));
+                assert_eq!(payload, "real prompt");
+            }
+            _ => panic!("a trusted sender must still be admitted after the flood"),
+        }
+    }
+
+    #[test]
+    fn a_challenged_message_spends_no_replay_slot() {
+        let (_dir, gate, _, answered) = answered_challenge();
+        // One sender, one entry: a single spent slot would lock the cache.
+        let replay = shadi_identity::ReplayCache::new(1, 1);
+        let (_, unpresented) = signed(b"real prompt");
+        for _ in 0..3 {
+            // The very same envelope is challenged every time, never a replay.
+            assert_eq!(
+                challenge_of(admit_text(
+                    &unpresented,
+                    &replay,
+                    Some(&gate),
+                    &SessionPeer::NotBound,
+                    &[],
+                ))
+                .task_id,
+                "task-1"
+            );
+        }
+        // A different sender's answered message still has a slot to take.
+        assert!(matches!(
+            admit_text(&answered, &replay, Some(&gate), &SessionPeer::NotBound, &[]),
+            MessageAdmission::Proven { .. }
+        ));
+    }
+
+    #[test]
+    fn an_admitted_envelope_replayed_is_refused() {
+        let replay = default_replay_cache();
+        let (_, text) = signed(b"real prompt");
+        assert!(matches!(
+            admit_text(&text, &replay, None, &SessionPeer::NotBound, &[]),
+            MessageAdmission::Proven { .. }
+        ));
+        match admit_text(&text, &replay, None, &SessionPeer::NotBound, &[]) {
+            MessageAdmission::Refused { reason } => assert!(reason.contains("replay"), "{reason}"),
+            _ => panic!("the same envelope must not be admitted twice"),
+        }
+    }
+
+    #[test]
+    fn a_relayed_message_spends_no_replay_slot() {
+        let replay = shadi_identity::ReplayCache::new(1, 1);
+        let (did, text) = signed(b"real prompt");
+        for relayed in [
+            SessionPeer::PeerUnknown,
+            SessionPeer::Peer("did:key:zMallory".to_string()),
+        ] {
+            assert!(matches!(
+                admit_text(&text, &replay, None, &relayed, &[]),
+                MessageAdmission::Forged { .. }
+            ));
+        }
+        // The relays left the signer's jti unspent, so the real peer is admitted.
+        assert!(matches!(
+            admit_text(&text, &replay, None, &SessionPeer::Peer(did), &[]),
+            MessageAdmission::Proven { .. }
+        ));
+    }
+
+    #[test]
+    fn a_full_replay_cache_refuses_with_a_distinct_reason() {
+        let id = shadi_identity::AgentIdentity::generate().unwrap();
+        let seal = || {
+            let envelope = shadi_identity::seal_and_sign(&id, None, b"prompt", None).unwrap();
+            String::from_utf8(envelope).unwrap()
+        };
+        let refused = |replay: &shadi_identity::ReplayCache, text: &str| match admit_text(
+            text,
+            replay,
+            None,
+            &SessionPeer::NotBound,
+            &[],
+        ) {
+            MessageAdmission::Refused { reason } => reason,
+            _ => panic!("a full cache must refuse"),
+        };
+
+        // One entry per sender: the sender's second envelope has no room.
+        let replay = shadi_identity::ReplayCache::new(4, 1);
+        assert!(matches!(
+            admit_text(&seal(), &replay, None, &SessionPeer::NotBound, &[]),
+            MessageAdmission::Proven { .. }
+        ));
+        let reason = refused(&replay, &seal());
+        assert!(
+            reason.contains("replay cache is full for this sender"),
+            "{reason}"
+        );
+        assert!(!reason.contains("already delivered"), "{reason}");
+
+        // One sender at all: a second sender has no room either.
+        let replay = shadi_identity::ReplayCache::new(1, 4);
+        assert!(matches!(
+            admit_text(&seal(), &replay, None, &SessionPeer::NotBound, &[]),
+            MessageAdmission::Proven { .. }
+        ));
+        let (_, other) = signed(b"prompt");
+        let reason = refused(&replay, &other);
+        assert!(
+            reason.contains("replay cache is at its sender limit"),
+            "{reason}"
+        );
+    }
+
     fn gated_handler(gate: Arc<CredentialGate>) -> AgentBridgeRequestHandler {
         AgentBridgeRequestHandler::new(
             Arc::new(SilentAdapter(shadi_mas::AgentId("claude-code".to_string()))),
@@ -4841,15 +5062,9 @@ test push ... FAILED
         let now = i64::try_from(now_unix()).unwrap();
         let held = fill_nonces(&gate, now);
         let handler = gated_handler(Arc::clone(&gate));
-        // A caller seals a fresh envelope for each send, so a re-send is not a
-        // replay of the one the busy listener already parked.
-        let id = shadi_identity::AgentIdentity::generate().unwrap();
-        let seal = || {
-            let envelope = shadi_identity::seal_and_sign(&id, None, b"real prompt", None).unwrap();
-            String::from_utf8(envelope).unwrap()
-        };
+        let (_, text) = signed(b"real prompt");
 
-        let task = sent_task(&handler, sample_request(seal())).await;
+        let task = sent_task(&handler, sample_request(text.clone())).await;
         assert_eq!(task.status.state, TaskState::AuthRequired);
         let status = task.status.message.as_ref().expect("a status message");
         let secs = shadi_a2a::retry_after_from_message(status).expect("a retry-after hint");
@@ -4875,7 +5090,7 @@ test push ... FAILED
         gate.nonces
             .consume(&held[0].nonce, "other", "did:key:zPeer0", now)
             .unwrap();
-        let mut again = sample_request(seal());
+        let mut again = sample_request(text);
         again.message.task_id = Some(task.id.clone());
         again.message.context_id = Some(task.context_id.clone());
         let resumed = sent_task(&handler, again).await;
