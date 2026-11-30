@@ -96,9 +96,9 @@ impl Sealed {
         replay: &ReplayCache,
     ) -> Result<(Vec<u8>, Option<String>), String> {
         let (sealed, now) = Self::validate(payload, self_did)?;
-        if !replay.commit(sender_did, &sealed.jti, now) {
-            return Err("sealed payload already delivered (replay)".to_string());
-        }
+        replay
+            .commit(sender_did, &sealed.jti, now)
+            .map_err(|e| e.to_string())?;
         Ok((sealed.body, sealed.principal_hint))
     }
 
@@ -170,16 +170,57 @@ impl Opened {
         self.principal_hint.as_deref()
     }
 
+    /// Read-only: `Ok` iff [`Self::confirm`] would succeed against `replay`
+    /// right now — the `jti` is not already spent, the sender has room, and
+    /// the sender table has room (or an idle sender to evict). `Err` carries
+    /// the same message `confirm` would, so a caller can tell a replay from
+    /// a full cache.
+    ///
+    /// A caller that serializes every commit to `replay` behind its own lock
+    /// can check here, act, and then `confirm` under that one lock, so a
+    /// concurrent copy of the same envelope never reaches the action twice.
+    pub fn ensure_committable(&self, replay: &ReplayCache) -> Result<(), String> {
+        replay
+            .check_commit(&self.sender_did, &self.jti, self.now)
+            .map_err(|e| e.to_string())
+    }
+
     /// Spend this delivery's replay slot. `Err` if it was already spent —
-    /// a concurrent delivery of the same envelope won this race, or the
-    /// cache has no room left to remember it.
+    /// a concurrent delivery of the same envelope won this race — or the
+    /// cache has no room left to remember it (the message says which).
     pub fn confirm(self, replay: &ReplayCache) -> Result<(Vec<u8>, Option<String>), String> {
-        if !replay.commit(&self.sender_did, &self.jti, self.now) {
-            return Err("sealed payload already delivered (replay)".to_string());
-        }
+        replay
+            .commit(&self.sender_did, &self.jti, self.now)
+            .map_err(|e| e.to_string())?;
         Ok((self.body, self.principal_hint))
     }
 }
+
+/// Why [`ReplayCache`] refused to remember a delivery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommitError {
+    /// This sender already spent this `jti`.
+    Replay,
+    /// This sender already holds as many live entries as it may.
+    SenderFull,
+    /// The cache tracks as many live senders as it may, and none is idle
+    /// enough to evict.
+    SenderTableFull,
+}
+
+impl std::fmt::Display for CommitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Replay => "sealed payload already delivered (replay)",
+            Self::SenderFull => {
+                "replay cache is full for this sender; retry after the retention window"
+            }
+            Self::SenderTableFull => "replay cache is at its sender limit; retry later",
+        })
+    }
+}
+
+impl std::error::Error for CommitError {}
 
 /// Remembers, per sender DID, which `jti`s have already been delivered.
 ///
@@ -278,24 +319,66 @@ impl ReplayCache {
             .is_some_and(|(_, entries)| entries.contains_key(jti))
     }
 
-    /// True iff `jti` from `sender_did` had not been seen before and there was
-    /// room to remember it. `now` is the caller's already-validated clock
-    /// reading, so a clock fault is one error at [`Sealed::open`]'s boundary
-    /// rather than a second, silent one here.
-    fn commit(&self, sender_did: &str, jti: &str, now: u64) -> bool {
+    /// Whether [`Self::commit`] would succeed, without changing anything. The
+    /// one place that decides, so `commit` and [`Opened::ensure_committable`]
+    /// cannot drift apart.
+    fn check(
+        &self,
+        table: &SenderTable,
+        sender_did: &str,
+        jti: &str,
+        cutoff: u64,
+    ) -> Result<(), CommitError> {
+        let live = match table.by_did.get(sender_did) {
+            Some((_, entries)) => {
+                if entries.get(jti).is_some_and(|seen_at| *seen_at >= cutoff) {
+                    return Err(CommitError::Replay);
+                }
+                entries
+                    .values()
+                    .filter(|seen_at| **seen_at >= cutoff)
+                    .count()
+            }
+            None => {
+                // Only a sender whose entries have all expired is evictable —
+                // one that is still live never makes room for another. Found
+                // via the last-seen index, not by scanning every sender.
+                if table.by_did.len() >= self.max_senders && table.idle_before(cutoff).is_none() {
+                    return Err(CommitError::SenderTableFull);
+                }
+                0
+            }
+        };
+        if live >= self.per_sender_capacity {
+            return Err(CommitError::SenderFull);
+        }
+        Ok(())
+    }
+
+    /// Read-only [`Self::check`] under the cache's lock.
+    fn check_commit(&self, sender_did: &str, jti: &str, now: u64) -> Result<(), CommitError> {
+        let cutoff = now.saturating_sub(REPLAY_RETENTION_SECS);
+        let table = self.senders.lock().unwrap_or_else(|e| e.into_inner());
+        self.check(&table, sender_did, jti, cutoff)
+    }
+
+    /// `Ok` iff `jti` from `sender_did` had not been seen before and there was
+    /// room to remember it; otherwise why not. A refused commit changes
+    /// nothing — no sender is inserted, touched, or evicted. `now` is the
+    /// caller's already-validated clock reading, so a clock fault is one
+    /// error at [`Sealed::open`]'s boundary rather than a second, silent one
+    /// here.
+    fn commit(&self, sender_did: &str, jti: &str, now: u64) -> Result<(), CommitError> {
         let cutoff = now.saturating_sub(REPLAY_RETENTION_SECS);
         let mut table = self.senders.lock().unwrap_or_else(|e| e.into_inner());
+        self.check(&table, sender_did, jti, cutoff)?;
 
         if table.by_did.contains_key(sender_did) {
             table.touch(sender_did, now);
         } else {
             if table.by_did.len() >= self.max_senders {
-                // Only a sender whose entries have all expired is evictable —
-                // one that is still live never makes room for another. Found
-                // via the last-seen index, not by scanning every sender.
-                match table.idle_before(cutoff) {
-                    Some(idle) => table.remove(&idle),
-                    None => return false,
+                if let Some(idle) = table.idle_before(cutoff) {
+                    table.remove(&idle);
                 }
             }
             table.insert_new(sender_did.to_string(), now);
@@ -306,14 +389,8 @@ impl ReplayCache {
             .get_mut(sender_did)
             .expect("just inserted or present");
         entries.retain(|_, seen_at| *seen_at >= cutoff);
-        if entries.contains_key(jti) {
-            return false;
-        }
-        if entries.len() >= self.per_sender_capacity {
-            return false;
-        }
         entries.insert(jti.to_string(), now);
-        true
+        Ok(())
     }
 }
 
@@ -439,14 +516,16 @@ mod tests {
     fn a_sender_flooding_its_own_capacity_does_not_block_another_sender() {
         let replay = ReplayCache::new(16, 2);
         let now = now_unix().unwrap();
-        assert!(replay.commit("alice", "a1", now));
-        assert!(replay.commit("alice", "a2", now));
-        assert!(
-            !replay.commit("alice", "a3", now),
+        assert_eq!(replay.commit("alice", "a1", now), Ok(()));
+        assert_eq!(replay.commit("alice", "a2", now), Ok(()));
+        assert_eq!(
+            replay.commit("alice", "a3", now),
+            Err(CommitError::SenderFull),
             "alice's table is already full of live entries"
         );
-        assert!(
+        assert_eq!(
             replay.commit("bob", "b1", now),
+            Ok(()),
             "bob has his own, untouched capacity"
         );
     }
@@ -455,23 +534,304 @@ mod tests {
     fn bounded_senders_fail_closed_under_load() {
         let replay = ReplayCache::new(2, 4);
         let now = now_unix().unwrap();
-        assert!(replay.commit("alice", "a1", now));
-        assert!(replay.commit("bob", "b1", now));
+        assert_eq!(replay.commit("alice", "a1", now), Ok(()));
+        assert_eq!(replay.commit("bob", "b1", now), Ok(()));
         // Both tracked senders are still live: no room for a third.
-        assert!(!replay.commit("carol", "c1", now));
+        assert_eq!(
+            replay.commit("carol", "c1", now),
+            Err(CommitError::SenderTableFull)
+        );
         // And a spent nonce from an existing sender is still a replay, not a
         // second admission that bumps capacity.
-        assert!(!replay.commit("alice", "a1", now));
+        assert_eq!(replay.commit("alice", "a1", now), Err(CommitError::Replay));
     }
 
     #[test]
     fn an_idle_sender_is_evicted_to_make_room_for_a_new_one() {
         let replay = ReplayCache::new(1, 4);
         let start = now_unix().unwrap();
-        assert!(replay.commit("alice", "a1", start));
+        assert_eq!(replay.commit("alice", "a1", start), Ok(()));
         // Carol arrives once alice's entries are old enough to be fully
         // expired: alice is idle, not merely full, so she makes room.
         let later = start + REPLAY_RETENTION_SECS + 1;
-        assert!(replay.commit("carol", "c1", later));
+        assert_eq!(replay.commit("carol", "c1", later), Ok(()));
+    }
+
+    /// The bytes of a sealed payload with a chosen `jti` and `iat`.
+    fn sealed_bytes(jti: &str, iat: u64) -> Vec<u8> {
+        let sealed = Sealed {
+            jti: jti.to_string(),
+            iat,
+            aud: String::new(),
+            principal_hint: None,
+            body: b"x".to_vec(),
+        };
+        serde_json::to_vec(&sealed).unwrap()
+    }
+
+    fn open_as(replay: &ReplayCache, sender: &str, jti: &str) -> Result<(), String> {
+        let payload = sealed_bytes(jti, now_unix().unwrap());
+        Sealed::open(&payload, None, sender, replay).map(|_| ())
+    }
+
+    fn open_deferred_as(replay: &ReplayCache, sender: &str, jti: &str) -> Result<Opened, String> {
+        let payload = sealed_bytes(jti, now_unix().unwrap());
+        Sealed::open_deferred(&payload, None, sender, replay)
+    }
+
+    const REPLAY_MSG: &str = "sealed payload already delivered (replay)";
+    const SENDER_FULL_MSG: &str =
+        "replay cache is full for this sender; retry after the retention window";
+    const SENDER_TABLE_FULL_MSG: &str = "replay cache is at its sender limit; retry later";
+
+    #[test]
+    fn commit_errors_have_distinct_messages() {
+        assert_eq!(CommitError::Replay.to_string(), REPLAY_MSG);
+        assert_eq!(CommitError::SenderFull.to_string(), SENDER_FULL_MSG);
+        assert_eq!(
+            CommitError::SenderTableFull.to_string(),
+            SENDER_TABLE_FULL_MSG
+        );
+        let boxed: Box<dyn std::error::Error> = Box::new(CommitError::Replay);
+        assert_eq!(boxed.to_string(), REPLAY_MSG);
+    }
+
+    #[test]
+    fn open_reports_a_replay_a_full_sender_and_a_full_table_distinctly() {
+        let replay = ReplayCache::new(1, 1);
+        open_as(&replay, "alice", "a1").unwrap();
+        assert_eq!(open_as(&replay, "alice", "a1").unwrap_err(), REPLAY_MSG);
+        assert_eq!(
+            open_as(&replay, "alice", "a2").unwrap_err(),
+            SENDER_FULL_MSG
+        );
+        assert_eq!(
+            open_as(&replay, "bob", "b1").unwrap_err(),
+            SENDER_TABLE_FULL_MSG
+        );
+    }
+
+    #[test]
+    fn confirm_reports_a_replay_a_full_sender_and_a_full_table_distinctly() {
+        let replay = ReplayCache::new(1, 1);
+        let first = open_deferred_as(&replay, "alice", "a1").unwrap();
+        let duplicate = open_deferred_as(&replay, "alice", "a1").unwrap();
+        let second = open_deferred_as(&replay, "alice", "a2").unwrap();
+        let stranger = open_deferred_as(&replay, "bob", "b1").unwrap();
+
+        first.confirm(&replay).unwrap();
+        assert_eq!(duplicate.confirm(&replay).unwrap_err(), REPLAY_MSG);
+        assert_eq!(second.confirm(&replay).unwrap_err(), SENDER_FULL_MSG);
+        assert_eq!(
+            stranger.confirm(&replay).unwrap_err(),
+            SENDER_TABLE_FULL_MSG
+        );
+    }
+
+    #[test]
+    fn a_failed_commit_leaves_no_sender_behind() {
+        // Capacity 0 can never remember anything: the refused sender must not
+        // have taken the one slot in the sender table on its way out.
+        let replay = ReplayCache::new(1, 0);
+        let now = now_unix().unwrap();
+        assert_eq!(
+            replay.commit("alice", "a1", now),
+            Err(CommitError::SenderFull)
+        );
+        assert_eq!(
+            replay.commit("bob", "b1", now),
+            Err(CommitError::SenderFull),
+            "the table still has room for bob; it is his capacity that is 0"
+        );
+        let table = replay.senders.lock().unwrap();
+        assert!(table.by_did.is_empty());
+        assert!(table.by_last_seen.is_empty());
+    }
+
+    #[test]
+    fn a_refused_commit_does_not_evict_an_idle_sender() {
+        let replay = ReplayCache::new(1, 0);
+        // Alice is idle, so carol would normally evict her — but carol's own
+        // capacity is 0, so the commit fails and alice must stay put.
+        replay.senders.lock().unwrap().insert_new("alice".into(), 1);
+        let now = 1 + REPLAY_RETENTION_SECS + 1;
+        assert_eq!(
+            replay.commit("carol", "c1", now),
+            Err(CommitError::SenderFull)
+        );
+        let table = replay.senders.lock().unwrap();
+        assert!(table.by_did.contains_key("alice"));
+        assert!(!table.by_did.contains_key("carol"));
+    }
+
+    #[test]
+    fn a_refused_commit_does_not_touch_the_sender() {
+        let replay = ReplayCache::new(4, 1);
+        let start = now_unix().unwrap();
+        replay.commit("alice", "a1", start).unwrap();
+        assert_eq!(
+            replay.commit("alice", "a2", start + 10),
+            Err(CommitError::SenderFull)
+        );
+        let table = replay.senders.lock().unwrap();
+        assert_eq!(table.by_did["alice"].0, start, "last-seen is unchanged");
+    }
+
+    #[test]
+    fn ensure_committable_is_ok_on_a_fresh_cache() {
+        let replay = ReplayCache::new(2, 2);
+        let opened = open_deferred_as(&replay, "alice", "a1").unwrap();
+        assert_eq!(opened.ensure_committable(&replay), Ok(()));
+        // Read-only: checking spent nothing.
+        assert!(!replay.contains("alice", "a1"));
+        assert!(replay.senders.lock().unwrap().by_did.is_empty());
+        assert!(opened.confirm(&replay).is_ok());
+    }
+
+    #[test]
+    fn ensure_committable_fails_with_replay_after_a_commit() {
+        let replay = ReplayCache::new(2, 2);
+        let first = open_deferred_as(&replay, "alice", "a1").unwrap();
+        let second = open_deferred_as(&replay, "alice", "a1").unwrap();
+        first.confirm(&replay).unwrap();
+        assert_eq!(second.ensure_committable(&replay).unwrap_err(), REPLAY_MSG);
+    }
+
+    #[test]
+    fn ensure_committable_fails_when_the_sender_is_full() {
+        let replay = ReplayCache::new(2, 1);
+        let first = open_deferred_as(&replay, "alice", "a1").unwrap();
+        let second = open_deferred_as(&replay, "alice", "a2").unwrap();
+        first.confirm(&replay).unwrap();
+        assert_eq!(
+            second.ensure_committable(&replay).unwrap_err(),
+            SENDER_FULL_MSG
+        );
+    }
+
+    #[test]
+    fn ensure_committable_fails_when_the_sender_table_is_full() {
+        let replay = ReplayCache::new(1, 2);
+        let first = open_deferred_as(&replay, "alice", "a1").unwrap();
+        let stranger = open_deferred_as(&replay, "bob", "b1").unwrap();
+        first.confirm(&replay).unwrap();
+        assert_eq!(
+            stranger.ensure_committable(&replay).unwrap_err(),
+            SENDER_TABLE_FULL_MSG
+        );
+    }
+
+    #[test]
+    fn ensure_committable_is_ok_when_an_idle_sender_is_evictable() {
+        let replay = ReplayCache::new(1, 2);
+        let now = now_unix().unwrap();
+        // Alice's only entry is old enough to be fully expired by now.
+        replay
+            .commit("alice", "a1", now - REPLAY_RETENTION_SECS - 1)
+            .unwrap();
+        let stranger = open_deferred_as(&replay, "bob", "b1").unwrap();
+        assert_eq!(stranger.ensure_committable(&replay), Ok(()));
+        assert!(stranger.confirm(&replay).is_ok());
+    }
+
+    #[test]
+    fn ensure_committable_agrees_with_confirm() {
+        let replay = ReplayCache::new(2, 1);
+        let cases = [
+            ("alice", "a1"),
+            ("alice", "a1"),
+            ("alice", "a2"),
+            ("bob", "b1"),
+            ("carol", "c1"),
+        ];
+        // All opened before any is confirmed, so none is refused up front.
+        let tickets: Vec<_> = cases
+            .iter()
+            .map(|(sender, jti)| open_deferred_as(&replay, sender, jti).unwrap())
+            .collect();
+        for ((sender, jti), opened) in cases.iter().zip(tickets) {
+            let checked = opened.ensure_committable(&replay);
+            let confirmed = opened.confirm(&replay).map(|_| ());
+            assert_eq!(checked, confirmed, "{sender}/{jti}");
+        }
+    }
+
+    #[test]
+    fn an_opened_dropped_without_confirm_leaves_the_cache_untouched() {
+        let replay = ReplayCache::new(1, 1);
+        let opened = open_deferred_as(&replay, "alice", "a1").unwrap();
+        drop(opened);
+        {
+            let table = replay.senders.lock().unwrap();
+            assert!(table.by_did.is_empty());
+            assert!(table.by_last_seen.is_empty());
+        }
+        // The same jti is still deliverable, and the tight cache still has
+        // room for both the sender and the entry.
+        assert!(open_as(&replay, "alice", "a1").is_ok());
+    }
+
+    #[test]
+    fn unconfirmed_deferred_opens_never_block_a_later_sender() {
+        let replay = ReplayCache::new(1024, 4);
+        for i in 0..1100 {
+            let opened = open_deferred_as(&replay, &format!("did:key:zS{i}"), "j").unwrap();
+            drop(opened);
+        }
+        assert!(open_as(&replay, "did:key:zLater", "j").is_ok());
+    }
+
+    #[test]
+    fn open_deferred_then_confirm_spends_the_slot_once() {
+        let replay = ReplayCache::new(4, 4);
+        let payload = Sealed::seal(None, b"body", Some("hint")).unwrap();
+        let opened = Sealed::open_deferred(&payload, None, "alice", &replay).unwrap();
+        assert_eq!(opened.body(), b"body");
+        assert_eq!(opened.principal_hint(), Some("hint"));
+
+        let (body, hint) = opened.confirm(&replay).unwrap();
+        assert_eq!(body, b"body");
+        assert_eq!(hint.as_deref(), Some("hint"));
+
+        // Now spent: a second deferred open of the same payload is a replay,
+        // and so is a confirm that raced the first one.
+        let err = Sealed::open_deferred(&payload, None, "alice", &replay)
+            .err()
+            .expect("already committed");
+        assert_eq!(err, REPLAY_MSG);
+        let racer = Sealed::open_deferred(&payload, None, "bob", &replay).unwrap();
+        let winner = Sealed::open_deferred(&payload, None, "bob", &replay).unwrap();
+        winner.confirm(&replay).unwrap();
+        assert_eq!(racer.confirm(&replay).unwrap_err(), REPLAY_MSG);
+    }
+
+    #[test]
+    fn malformed_or_unknown_field_payloads_are_rejected() {
+        let replay = ReplayCache::new(4, 4);
+        let err = Sealed::open(b"not json", None, "alice", &replay).unwrap_err();
+        assert!(err.contains("not a sealed payload"), "{err}");
+
+        let unknown = serde_json::json!({
+            "jti": "j", "iat": now_unix().unwrap(), "aud": "", "body": "", "extra": 1
+        });
+        let err = Sealed::open(unknown.to_string().as_bytes(), None, "alice", &replay).unwrap_err();
+        assert!(err.contains("not a sealed payload"), "{err}");
+        let err = Sealed::open_deferred(unknown.to_string().as_bytes(), None, "alice", &replay)
+            .err()
+            .expect("unknown field");
+        assert!(err.contains("not a sealed payload"), "{err}");
+    }
+
+    #[test]
+    fn stale_and_far_future_envelopes_are_outside_the_window() {
+        let replay = ReplayCache::new(4, 4);
+        let now = now_unix().unwrap();
+        for (jti, iat) in [
+            ("stale", now - FRESHNESS_WINDOW_SECS - 5),
+            ("future", now + FRESHNESS_WINDOW_SECS + 5),
+        ] {
+            let err = Sealed::open(&sealed_bytes(jti, iat), None, "alice", &replay).unwrap_err();
+            assert!(err.contains("freshness window"), "{jti}: {err}");
+        }
     }
 }

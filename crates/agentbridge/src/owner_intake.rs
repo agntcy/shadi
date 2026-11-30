@@ -162,47 +162,68 @@ impl OwnerExecutor {
                 return (TaskState::Rejected, format!("refused: {reason}"));
             }
         };
-        let outcome = self
-            .owner
-            .lock()
-            .map_err(|_| "owner state is poisoned".to_string())
-            .and_then(|mut owner| {
-                owner
-                    .request(request.clone(), now)
-                    .map_err(|e| e.to_string())
-            });
-        // The replay slot is spent only once the policy actually acted on
-        // the request (granted it or parked it for the owner) — a request
-        // for a channel this owner doesn't hold, or one its policy blocks,
-        // never costs a slot, so it can't be used to exhaust the cache.
-        match outcome {
-            Ok(Outcome::Granted(grant)) => {
-                if let Err(reason) = opened.confirm(&self.replay) {
-                    return (TaskState::Rejected, format!("refused: {reason}"));
-                }
-                match self.inviter.invite(&grant, &request) {
-                    Ok(()) => (
-                        TaskState::Completed,
-                        format!(
-                            "granted: {} invited to {}",
-                            request.invitee_name, request.channel
-                        ),
-                    ),
-                    Err(err) => (
+        // Check, decide, and commit under one hold of the owner lock. The
+        // policy is not idempotent (Allow signs a grant per copy, Ask queues
+        // a pending ask per copy), so two copies of one envelope sent at once
+        // must not both reach it: the second one waits here, then finds the
+        // first one's slot spent. Every commit to `self.replay` happens
+        // under this lock, and the cache is private to this executor.
+        let outcome = {
+            let mut owner = match self.owner.lock() {
+                Ok(owner) => owner,
+                Err(_) => {
+                    return (
                         TaskState::Failed,
-                        format!("granted, but the invite failed: {err}"),
-                    ),
+                        "error: owner state is poisoned".to_string(),
+                    )
                 }
+            };
+            // A full cache (or a replay) refuses the request before the
+            // policy sees it, so nothing is left pending for a request the
+            // requester was told was refused.
+            if let Err(reason) = opened.ensure_committable(&self.replay) {
+                tracing::warn!(%reason, "refused a channel request before the owner's policy");
+                return (TaskState::Rejected, format!("refused: {reason}"));
             }
-            Ok(Outcome::Pending { ask_id, expires_at }) => {
+            let outcome = owner
+                .request(request.clone(), now)
+                .map_err(|e| e.to_string());
+            // The replay slot is spent only once the policy actually acted on
+            // the request (granted it or parked it for the owner) — a request
+            // for a channel this owner doesn't hold, or one its policy blocks,
+            // never costs a slot, so it can't be used to exhaust the cache.
+            if matches!(
+                outcome,
+                Ok(Outcome::Granted(_)) | Ok(Outcome::Pending { .. })
+            ) {
+                // Cannot fail after `ensure_committable` under the same lock;
+                // if it somehow does, don't invite on the strength of a grant
+                // whose slot could not be spent.
                 if let Err(reason) = opened.confirm(&self.replay) {
                     return (TaskState::Rejected, format!("refused: {reason}"));
                 }
-                (
-                    TaskState::Completed,
-                    format!("pending: the owner decides ask {ask_id} by {expires_at}"),
-                )
             }
+            outcome
+            // `owner` is released here: the invite below blocks on SLIM.
+        };
+        match outcome {
+            Ok(Outcome::Granted(grant)) => match self.inviter.invite(&grant, &request) {
+                Ok(()) => (
+                    TaskState::Completed,
+                    format!(
+                        "granted: {} invited to {}",
+                        request.invitee_name, request.channel
+                    ),
+                ),
+                Err(err) => (
+                    TaskState::Failed,
+                    format!("granted, but the invite failed: {err}"),
+                ),
+            },
+            Ok(Outcome::Pending { ask_id, expires_at }) => (
+                TaskState::Completed,
+                format!("pending: the owner decides ask {ask_id} by {expires_at}"),
+            ),
             Ok(Outcome::Refused(reason)) => (TaskState::Rejected, format!("refused: {reason}")),
             Err(err) => (TaskState::Failed, format!("error: {err}")),
         }
@@ -341,7 +362,11 @@ mod tests {
     }
 
     fn as_task(setup: &Setup, bound: bool) -> Vec<u8> {
-        let body = render_request(ROOM, PEER, &setup.peer_did);
+        as_task_for(setup, ROOM, bound)
+    }
+
+    fn as_task_for(setup: &Setup, channel: &str, bound: bool) -> Vec<u8> {
+        let body = render_request(channel, PEER, &setup.peer_did);
         signed(
             setup,
             &format!("task_id: t-1\npattern: Development\nepoch: 0\nbody:\n{body}"),
@@ -487,6 +512,150 @@ mod tests {
         assert_eq!(state, TaskState::Rejected);
         assert!(reply.contains("replay"), "{reply}");
         assert_eq!(setup.invites.0.lock().unwrap().len(), 1, "no second invite");
+    }
+
+    /// Submit `task` to `executor` from two threads at once.
+    fn handle_concurrently(executor: &OwnerExecutor, task: &[u8]) -> Vec<(TaskState, String)> {
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..2)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        executor.handle(task, NOW)
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        })
+    }
+
+    #[test]
+    fn two_concurrent_copies_of_one_request_queue_exactly_one_ask() {
+        for _ in 0..20 {
+            let setup = setup("{}");
+            let task = as_task(&setup, false);
+            let results = handle_concurrently(&setup.executor, &task);
+
+            let pending: Vec<_> = results
+                .iter()
+                .filter(|(state, reply)| {
+                    *state == TaskState::Completed && reply.starts_with("pending:")
+                })
+                .collect();
+            let rejected: Vec<_> = results
+                .iter()
+                .filter(|(state, reply)| *state == TaskState::Rejected && reply.contains("replay"))
+                .collect();
+            assert_eq!(pending.len(), 1, "{results:?}");
+            assert_eq!(rejected.len(), 1, "{results:?}");
+            assert_eq!(setup.executor.owner.lock().unwrap().pending().count(), 1);
+        }
+    }
+
+    #[test]
+    fn two_concurrent_copies_of_one_request_are_granted_and_invited_once() {
+        for _ in 0..20 {
+            let setup = setup(r#"{"default": "allow"}"#);
+            let task = as_task(&setup, false);
+            let results = handle_concurrently(&setup.executor, &task);
+
+            let granted = results
+                .iter()
+                .filter(|(state, reply)| {
+                    *state == TaskState::Completed && reply.starts_with("granted:")
+                })
+                .count();
+            let rejected = results
+                .iter()
+                .filter(|(state, reply)| *state == TaskState::Rejected && reply.contains("replay"))
+                .count();
+            assert_eq!((granted, rejected), (1, 1), "{results:?}");
+            assert_eq!(setup.invites.0.lock().unwrap().len(), 1, "one invite");
+            let owner = setup.executor.owner.lock().unwrap();
+            assert_eq!(
+                owner.audit().len(),
+                1,
+                "the policy acted on one copy only: {:?}",
+                owner.audit()
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_request_spends_no_replay_slot() {
+        // A cache with room for exactly one entry from this sender: if any
+        // refused request had spent a slot, the real one could not follow.
+        let tight = || Arc::new(ReplayCache::new(1, 1));
+
+        // A channel this owner does not hold.
+        let mut unheld = setup("{}");
+        unheld.executor.replay = tight();
+        for _ in 0..5 {
+            let (state, reply) = unheld
+                .executor
+                .handle(&as_task_for(&unheld, "agntcy/shadi/elsewhere", false), NOW);
+            assert_eq!(state, TaskState::Rejected, "{reply}");
+            assert!(!reply.contains("replay"), "{reply}");
+        }
+        let (state, reply) = unheld.executor.handle(&as_task(&unheld, false), NOW);
+        assert_eq!(state, TaskState::Completed, "{reply}");
+        assert!(reply.starts_with("pending:"), "{reply}");
+
+        // A request the owner's policy blocks.
+        let mut blocked = setup(r#"{"default": "block"}"#);
+        blocked.executor.replay = tight();
+        for _ in 0..5 {
+            let (state, reply) = blocked.executor.handle(&as_task(&blocked, false), NOW);
+            assert_eq!(state, TaskState::Rejected, "{reply}");
+            assert!(!reply.contains("replay"), "{reply}");
+        }
+        blocked
+            .executor
+            .owner
+            .lock()
+            .unwrap()
+            .set_policy(OwnerPolicy::from_json(r#"{"default": "allow"}"#).unwrap());
+        let (state, reply) = blocked.executor.handle(&as_task(&blocked, false), NOW);
+        assert_eq!(state, TaskState::Completed, "{reply}");
+        assert!(reply.starts_with("granted:"), "{reply}");
+    }
+
+    #[test]
+    fn a_full_cache_refuses_a_request_before_it_reaches_the_policy() {
+        let mut setup = setup("{}");
+        setup.executor.replay = Arc::new(ReplayCache::new(1, 1));
+
+        let (state, reply) = setup.executor.handle(&as_task(&setup, false), NOW);
+        assert_eq!(state, TaskState::Completed, "{reply}");
+        assert_eq!(setup.executor.owner.lock().unwrap().pending().count(), 1);
+
+        // Same sender, new envelope: the sender's one slot is spent.
+        let (state, reply) = setup.executor.handle(&as_task(&setup, false), NOW);
+        assert_eq!(state, TaskState::Rejected);
+        assert_eq!(
+            reply,
+            "refused: replay cache is full for this sender; retry after the retention window"
+        );
+        assert_eq!(
+            setup.executor.owner.lock().unwrap().pending().count(),
+            1,
+            "the refused request left no pending ask behind"
+        );
+
+        // A second sender: the sender table is full of live senders.
+        let stranger = AgentIdentity::generate().unwrap();
+        let body = render_request(ROOM, PEER, &setup.peer_did);
+        let envelope =
+            seal_and_sign(&stranger, Some(&setup.owner_did), body.as_bytes(), None).unwrap();
+        let (state, reply) = setup.executor.handle(&envelope, NOW);
+        assert_eq!(state, TaskState::Rejected);
+        assert_eq!(
+            reply,
+            "refused: replay cache is at its sender limit; retry later"
+        );
+        assert_eq!(setup.executor.owner.lock().unwrap().pending().count(), 1);
+        assert!(setup.invites.0.lock().unwrap().is_empty());
     }
 
     #[test]
