@@ -1,7 +1,10 @@
+use agentbridge::adapters::profile::DELEGATE_SESSION_ENV;
 use agentbridge::local_registry::LocalAdapterRegistry;
 use agentbridge::member_source::{
     find_running_peer_at, has_locator, not_in_directory, parse_peer_did, runtime_not_running, resolve_adapter_peer, CandidateMember, DirLookupOptions,
 };
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use sha2::{Digest, Sha256};
 use shadi_a2a::{A2ABinding, A2ALocator};
 use shadi_mas::{
     experiments::LiveA2ATaskAdapterConfig, Epoch, PatternKind, TaskAdapter, TaskEnvelope,
@@ -76,7 +79,7 @@ pub fn run(
         a2a_binding: unicast.as_ref().map(|l| l.binding),
         peer_did: Some(peer.did.clone()),
     };
-    let context_id = delegate_context_id(context_id, |key| std::env::var(key).ok());
+    let context_id = delegate_context_id(context_id, &peer.did, |key| std::env::var(key).ok());
     let adapter = super::egress::live_adapter(config).with_context_id(context_id);
 
     let task_id = uuid::Uuid::new_v4().to_string();
@@ -116,24 +119,29 @@ pub fn run(
     Ok(())
 }
 
-/// Env vars naming the session a delegated task belongs to, in order: the MAS
-/// session, then the calling harness's own session.
-const CONTEXT_ID_ENV: [&str; 3] = [
-    "IOC_SESSION_ID",
-    "CLAUDE_CODE_SESSION_ID",
-    "CODEX_SESSION_ID",
-];
-
-/// The A2A context a delegated task is sent in: `--context-id`, else the first
-/// of [`CONTEXT_ID_ENV`] that is set. The receiver keys its harness session on
-/// the sender's DID and this, so repeated delegates from one caller session
-/// continue one session on the peer.
-fn delegate_context_id(flag: Option<&str>, env: impl Fn(&str) -> Option<String>) -> Option<String> {
-    flag.map(str::to_string)
-        .into_iter()
-        .chain(CONTEXT_ID_ENV.iter().filter_map(|key| env(key)))
-        .map(|value| value.trim().to_string())
-        .find(|value| !value.is_empty())
+fn delegate_context_id(
+    flag: Option<&str>,
+    peer_did: &str,
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    if let Some(flag) = flag {
+        let flag = flag.trim();
+        return (!flag.is_empty()).then(|| flag.to_string());
+    }
+    DELEGATE_SESSION_ENV.iter().find_map(|key| {
+        let value = env(key)?;
+        let value = value.trim();
+        (!value.is_empty()).then(|| {
+            let mut hash = Sha256::new();
+            hash.update(b"agentbridge/delegate-context/v1\0");
+            hash.update(peer_did.as_bytes());
+            hash.update(b"\0");
+            hash.update(key.as_bytes());
+            hash.update(b"\0");
+            hash.update(value.as_bytes());
+            URL_SAFE_NO_PAD.encode(hash.finalize())
+        })
+    })
 }
 
 /// Where a delegate peer was found.
@@ -410,7 +418,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_context_id_is_the_flag_else_the_first_session_env_set() {
+    fn explicit_context_including_empty_overrides_session_env() {
+        let env = |_: &str| Some("inherited".to_string());
+        assert_eq!(
+            delegate_context_id(Some("flag"), "did:key:peer", env).as_deref(),
+            Some("flag")
+        );
+        assert_eq!(delegate_context_id(Some(" "), "did:key:peer", env), None);
+        assert_eq!(delegate_context_id(None, "did:key:peer", |_| None), None);
+    }
+
+    #[test]
+    fn default_context_is_peer_specific_and_prefers_the_codex_thread_to_its_session() {
         let env = |vars: &'static [(&'static str, &'static str)]| {
             move |key: &str| {
                 vars.iter()
@@ -418,19 +437,28 @@ mod tests {
                     .map(|(_, value)| value.to_string())
             }
         };
-        let all = env(&[
-            ("IOC_SESSION_ID", "mas"),
-            ("CLAUDE_CODE_SESSION_ID", "claude"),
-            ("CODEX_SESSION_ID", "codex"),
+        let thread = env(&[("CODEX_THREAD_ID", "thread")]);
+        let context = delegate_context_id(None, "did:key:peer", thread).unwrap();
+        let both = env(&[
+            ("IOC_SESSION_ID", " "),
+            ("CODEX_THREAD_ID", "thread"),
+            ("CODEX_SESSION_ID", "root"),
         ]);
         assert_eq!(
-            delegate_context_id(Some("flag"), all).as_deref(),
-            Some("flag")
+            delegate_context_id(None, "did:key:peer", both).as_deref(),
+            Some(context.as_str())
         );
-        assert_eq!(delegate_context_id(None, all).as_deref(), Some("mas"));
-        let harness = env(&[("IOC_SESSION_ID", " "), ("CODEX_SESSION_ID", "codex")]);
-        assert_eq!(delegate_context_id(None, harness).as_deref(), Some("codex"));
-        assert_eq!(delegate_context_id(Some(""), env(&[])), None);
+        assert_ne!(context, "thread");
+        assert_ne!(
+            delegate_context_id(None, "did:key:other", thread).as_deref(),
+            Some(context.as_str())
+        );
+        for key in ["IOC_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID"] {
+            assert!(delegate_context_id(None, "did:key:peer", |k| {
+                (k == key).then(|| "id".to_string())
+            })
+            .is_some());
+        }
     }
 
     fn instance(port: u16) -> CandidateMember {

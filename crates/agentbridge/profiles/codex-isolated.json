@@ -25,11 +25,12 @@
   "execute": {
     "args": [
       "exec",
-      "{session}",
-      "{prompt}",
       "--dangerously-bypass-approvals-and-sandbox",
       "--skip-git-repo-check",
-      "{extra_args}"
+      "{extra_args}",
+      "{session}",
+      "--",
+      "{prompt}"
     ]
   },
   "session": {

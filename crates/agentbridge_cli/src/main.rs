@@ -289,10 +289,10 @@ enum Cmd {
         runtime: String,
 
         /// A2A context to send the task in. Tasks from you in the same
-        /// context continue one harness session on the peer. Defaults to
-        /// `IOC_SESSION_ID`, else the calling harness's session
-        /// (`CLAUDE_CODE_SESSION_ID`, `CODEX_SESSION_ID`); with none set, the
-        /// peer starts a new session per task.
+        /// context can continue one harness session on the peer. When omitted,
+        /// derive a peer-specific ID from the first nonblank `IOC_SESSION_ID`,
+        /// `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, or `CODEX_SESSION_ID`.
+        /// Pass an empty value to start an independent task.
         #[arg(long)]
         context_id: Option<String>,
     },

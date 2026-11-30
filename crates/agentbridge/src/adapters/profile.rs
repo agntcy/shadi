@@ -9,7 +9,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Mutex,
+    sync::{Arc, Mutex, Weak},
 };
 
 use crate::{
@@ -351,8 +351,17 @@ pub enum ResultKind {
 const DEFAULT_CONVERSATION: &str = "default";
 const MAX_TRACKED_CONVERSATIONS: usize = 64;
 
+/// Session variables read by `agentbridge delegate`, in precedence order.
+pub const DELEGATE_SESSION_ENV: &[&str] = &[
+    "IOC_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "CODEX_SESSION_ID",
+];
+
 struct State {
     sessions: Vec<(String, String)>,
+    active_conversations: BTreeMap<String, Weak<Mutex<()>>>,
 }
 
 /// [`CliAdapter`] driven by a [`CliProfile`].
@@ -375,6 +384,7 @@ impl ProfileAdapter {
             profile,
             state: Mutex::new(State {
                 sessions: Vec::new(),
+                active_conversations: BTreeMap::new(),
             }),
             subprocess: TrackedSubprocess::new(),
         }
@@ -417,6 +427,28 @@ impl ProfileAdapter {
             ))
         })?;
         Ok(dir)
+    }
+
+    fn conversation_lock(&self, conversation: &str) -> Result<Arc<Mutex<()>>, CliAdapterError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| CliAdapterError::Subprocess("lock poisoned".to_string()))?;
+        state
+            .active_conversations
+            .retain(|_, lock| lock.strong_count() > 0);
+        if let Some(lock) = state
+            .active_conversations
+            .get(conversation)
+            .and_then(Weak::upgrade)
+        {
+            return Ok(lock);
+        }
+        let lock = Arc::new(Mutex::new(()));
+        state
+            .active_conversations
+            .insert(conversation.to_string(), Arc::downgrade(&lock));
+        Ok(lock)
     }
 
     fn session_id(&self, conversation: &str) -> Result<Option<String>, CliAdapterError> {
@@ -554,6 +586,9 @@ impl ProfileAdapter {
         }
 
         withhold_shadi_secrets(&mut cmd);
+        for key in DELEGATE_SESSION_ENV {
+            cmd.env_remove(key);
+        }
 
         let output = self.subprocess.output(&mut cmd).map_err(|e| {
             CliAdapterError::Subprocess(format!("failed to run {}: {e}", self.profile.bin))
@@ -708,6 +743,26 @@ pub fn render_argv(
         .map(|v| v.split_whitespace().map(str::to_string).collect())
         .unwrap_or_default();
 
+    render_argv_with_extra(
+        profile,
+        workdir,
+        prompt,
+        system,
+        session_id,
+        include_workdir_flags,
+        &extra,
+    )
+}
+
+fn render_argv_with_extra(
+    profile: &CliProfile,
+    workdir: &str,
+    prompt: &str,
+    system: Option<&str>,
+    session_id: Option<&str>,
+    include_workdir_flags: bool,
+    extra: &[String],
+) -> Vec<String> {
     let mut out = Vec::new();
     for token in &profile.execute.args {
         match token.as_str() {
@@ -913,6 +968,17 @@ impl CliAdapter for ProfileAdapter {
         conversation: &str,
         prompt: &str,
     ) -> Result<String, CliAdapterError> {
+        let conversation_lock = self
+            .profile
+            .session
+            .as_ref()
+            .map(|_| self.conversation_lock(conversation))
+            .transpose()?;
+        let _guard = conversation_lock
+            .as_ref()
+            .map(|lock| lock.lock())
+            .transpose()
+            .map_err(|_| CliAdapterError::Subprocess("conversation lock poisoned".to_string()))?;
         let session = self.session_id(conversation)?;
         match self.run(
             conversation,
@@ -1195,7 +1261,7 @@ mod tests {
                 "/var/workspace",
                 "--system-prompt",
                 "sys",
-                "--session-id",
+                "--resume",
                 "sid-1",
                 "--",
                 "hello",
@@ -1264,38 +1330,42 @@ mod tests {
     }
 
     #[test]
-    fn codex_argv_includes_exec_flags() {
-        let p = load_bundled("codex");
-        let argv = render_argv(&p, "/ws", "implement fifo", None, None, true);
+    fn plain_codex_stays_ephemeral_even_with_a_saved_session_id() {
+        let mut p = load_bundled("codex");
+        p.extra_args_env = None;
+        let argv = render_argv(&p, "/ws", "implement fifo", None, Some("sid-1"), true);
         assert_eq!(
             argv,
             vec![
                 "exec",
-                "implement fifo",
                 "--dangerously-bypass-approvals-and-sandbox",
                 "--skip-git-repo-check",
+                "--ephemeral",
+                "--",
+                "implement fifo",
             ]
         );
     }
 
     #[test]
-    fn codex_argv_resumes_a_stored_session() {
-        for id in ["codex", "codex-isolated"] {
-            let p = load_bundled(id);
-            let argv = render_argv(&p, "/ws", "and now?", None, Some("sid-1"), true);
-            assert_eq!(
-                argv,
-                vec![
-                    "exec",
-                    "resume",
-                    "sid-1",
-                    "and now?",
-                    "--dangerously-bypass-approvals-and-sandbox",
-                    "--skip-git-repo-check",
-                ],
-                "{id}"
-            );
-        }
+    fn codex_isolated_argv_resumes_after_exec_flags() {
+        let p = load_bundled("codex-isolated");
+        let extra = ["--add-dir".to_string(), "/another/workdir".to_string()];
+        let argv = render_argv_with_extra(&p, "/ws", "and now?", None, Some("sid-1"), true, &extra);
+        assert_eq!(
+            argv,
+            vec![
+                "exec",
+                "--dangerously-bypass-approvals-and-sandbox",
+                "--skip-git-repo-check",
+                "--add-dir",
+                "/another/workdir",
+                "resume",
+                "sid-1",
+                "--",
+                "and now?",
+            ]
+        );
     }
 
     #[test]
@@ -2216,6 +2286,76 @@ printf '{"result":"%s","session_id":"%s"}\n' "$sid" "$sid"
             adapter.session_id("ctx-b").unwrap().as_deref(),
             Some("sid-two")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn overlapping_calls_in_one_conversation_use_the_same_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("session.sh");
+        std::fs::write(
+            &script,
+            r#"if [ "$1" = "--resume" ]; then
+  printf '{"result":"%s","session_id":"%s"}\n' "$2" "$2"
+else
+  sleep 0.3
+  printf '{"result":"sid-%s","session_id":"sid-%s"}\n' "$1" "$1"
+fi
+"#,
+        )
+        .unwrap();
+        let (bin, args) = script_args(&script);
+        let profile = parse_profile(
+            &serde_json::json!({
+                "id": "session",
+                "bin": bin,
+                "execute": { "args": args },
+                "session": { "json_field": "session_id", "flag": "--resume" },
+                "result": { "kind": "json_field", "field": "result" }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let adapter = ProfileAdapter::new(profile, dir.path());
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let one = scope.spawn(|| {
+                start.wait();
+                adapter.execute_prompt_in("shared", "one").unwrap()
+            });
+            start.wait();
+            let two = adapter.execute_prompt_in("shared", "two").unwrap();
+            assert_eq!(one.join().unwrap(), two);
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn profile_does_not_pass_delegate_session_variables_to_its_harness() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("env.sh");
+        std::fs::write(&script, "env\n").unwrap();
+        let (bin, args) = script_invocation(&script);
+        let env: BTreeMap<_, _> = DELEGATE_SESSION_ENV
+            .iter()
+            .map(|&key| (key, "parent-session"))
+            .collect();
+        let profile = parse_profile(
+            &serde_json::json!({
+                "id": "session-env",
+                "bin": bin,
+                "env": env,
+                "execute": { "args": args }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let output = ProfileAdapter::new(profile, dir.path())
+            .execute_prompt("unused")
+            .unwrap();
+        for key in DELEGATE_SESSION_ENV {
+            assert!(!output.lines().any(|line| line.starts_with(&format!("{key}="))));
+        }
     }
 
     #[test]
