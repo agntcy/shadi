@@ -17,29 +17,56 @@ pub(crate) fn secrets_list(prefix: Option<&str>) {
 
 /// Show the current secret backend configuration.
 pub(crate) fn secrets_backend() {
-    let selected = std::env::var("SHADI_SECRET_BACKEND").unwrap_or_else(|_| "keychain".to_string());
-    println!("Backend: {}", selected);
+    for line in backend_lines() {
+        println!("{line}");
+    }
+}
 
-    match selected.as_str() {
-        "1password" | "op" => {
-            if let Ok(vault) = std::env::var("SHADI_OP_VAULT") {
-                println!("Vault:   {}", vault);
-            }
-            if let Ok(account) = std::env::var("SHADI_OP_ACCOUNT") {
-                println!("Account: {}", account);
-            }
+/// What `secrets backend` prints, following the store `agent_secrets` selects.
+fn backend_lines() -> Vec<String> {
+    let selected = agent_secrets::platform::selected_backend();
+    let mut lines = vec![format!("Backend: {selected}")];
+
+    if selected == "onepassword" {
+        if let Ok(vault) = std::env::var("SHADI_OP_VAULT") {
+            lines.push(format!("Vault:   {vault}"));
         }
-        "keychain" => {
-            #[cfg(target_os = "macos")]
-            println!("Type:    macOS Security Framework");
-            #[cfg(all(unix, not(target_os = "macos")))]
-            println!("Type:    noop (no native keychain on this platform)");
-            #[cfg(windows)]
-            println!("Type:    Windows Credential Manager");
+        if let Ok(account) = std::env::var("SHADI_OP_ACCOUNT") {
+            lines.push(format!("Account: {account}"));
         }
-        _ => {
-            println!("Type:    unknown");
+    } else {
+        #[cfg(target_os = "macos")]
+        lines.push("Type:    macOS Security Framework".to_string());
+        #[cfg(target_os = "linux")]
+        lines.extend(keyring_lines(&agent_secrets::platform::keyring_config()));
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        lines.push("Type:    noop (no native secret store on this platform)".to_string());
+    }
+    lines
+}
+
+/// What `secrets backend` says about the Linux keyring file: whether it is on,
+/// and where its files are. Paths only, never the password.
+#[cfg(target_os = "linux")]
+fn keyring_lines(config: &agent_secrets::platform::KeyringConfig) -> Vec<String> {
+    use agent_secrets::platform::KeyringConfig;
+    match config {
+        KeyringConfig::Configured {
+            keyring,
+            password_file,
+        } => vec![
+            "Type:    encrypted keyring file (SQLCipher)".to_string(),
+            format!("Keyring: {}", keyring.display()),
+            format!("Password file: {}", password_file.display()),
+        ],
+        KeyringConfig::NotConfigured => {
+            vec!["Type:    not configured (SHADI_KEYRING_PASSWORD_FILE is unset)".to_string()]
         }
+        KeyringConfig::Misconfigured => vec![
+            "Type:    misconfigured (SHADI_KEYRING_PATH, SHADI_KEYRING_PASSWORD_FILE and HOME \
+             must be absolute paths)"
+                .to_string(),
+        ],
     }
 }
 
@@ -157,6 +184,31 @@ mod tests {
         secrets_backend();
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn keyring_lines_say_whether_the_keyring_is_configured_and_where() {
+        use agent_secrets::platform::KeyringConfig;
+
+        let on = keyring_lines(&KeyringConfig::Configured {
+            keyring: "/h/.shadi/keyring/agent_secrets.db".into(),
+            password_file: "/run/secrets/pw".into(),
+        })
+        .join("\n");
+        assert!(on.contains("encrypted keyring file"), "{on}");
+        assert!(
+            on.contains("/h/.shadi/keyring/agent_secrets.db"),
+            "{on}"
+        );
+        assert!(on.contains("/run/secrets/pw"), "{on}");
+
+        let off = keyring_lines(&KeyringConfig::NotConfigured).join("\n");
+        assert!(off.contains("not configured"), "{off}");
+        assert!(!off.contains("encrypted keyring file"), "{off}");
+
+        let bad = keyring_lines(&KeyringConfig::Misconfigured).join("\n");
+        assert!(bad.contains("misconfigured"), "{bad}");
+    }
+
     #[test]
     fn secrets_rules_with_no_policy_shows_no_rules() {
         secrets_rules(None);
@@ -226,28 +278,31 @@ mod tests {
 
     #[test]
     fn secrets_backend_1password_variant() {
-        // Temporarily set env to exercise the 1password branch.
-        std::env::set_var("SHADI_SECRET_BACKEND", "1password");
+        let _guard = crate::lock_test_env();
+        std::env::set_var("SHADI_SECRET_BACKEND", "onepassword");
         std::env::set_var("SHADI_OP_VAULT", "test-vault");
         std::env::set_var("SHADI_OP_ACCOUNT", "test-account");
-        secrets_backend();
+        let lines = backend_lines();
         std::env::remove_var("SHADI_SECRET_BACKEND");
         std::env::remove_var("SHADI_OP_VAULT");
         std::env::remove_var("SHADI_OP_ACCOUNT");
+        assert_eq!(lines[0], "Backend: onepassword");
+        assert!(lines.iter().any(|l| l == "Vault:   test-vault"), "{lines:?}");
+        assert!(lines.iter().any(|l| l == "Account: test-account"), "{lines:?}");
+        assert!(!lines.join("\n").contains("unknown"), "{lines:?}");
     }
 
     #[test]
-    fn secrets_backend_op_alias() {
-        std::env::set_var("SHADI_SECRET_BACKEND", "op");
-        secrets_backend();
+    fn secrets_backend_unset_platform_or_op_alias_is_platform() {
+        let _guard = crate::lock_test_env();
         std::env::remove_var("SHADI_SECRET_BACKEND");
-    }
-
-    #[test]
-    fn secrets_backend_unknown_variant() {
-        std::env::set_var("SHADI_SECRET_BACKEND", "custom-backend");
-        secrets_backend();
-        std::env::remove_var("SHADI_SECRET_BACKEND");
+        assert_eq!(backend_lines()[0], "Backend: platform");
+        for value in ["platform", "op"] {
+            std::env::set_var("SHADI_SECRET_BACKEND", value);
+            let lines = backend_lines();
+            std::env::remove_var("SHADI_SECRET_BACKEND");
+            assert_eq!(lines[0], "Backend: platform");
+        }
     }
 
     #[test]

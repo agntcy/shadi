@@ -69,6 +69,14 @@ static TEST_SECRET_STORE_PUT_FAILURES: OnceLock<Mutex<HashSet<String>>> = OnceLo
 #[cfg(test)]
 static TEST_SECRET_STORE_DELETE_FAILURES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
+/// Keys whose `get` fails with the given store error, to reach the paths a
+/// wrong keyring password or a missing keyring take.
+#[cfg(test)]
+type TestGetFailures = HashMap<String, fn() -> agent_secrets::SecretError>;
+
+#[cfg(test)]
+static TEST_SECRET_STORE_GET_FAILURES: OnceLock<Mutex<TestGetFailures>> = OnceLock::new();
+
 #[cfg(test)]
 static TEST_ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
@@ -116,6 +124,14 @@ impl SecretStore for TestSecretStore {
     }
 
     fn get(&self, key: &str) -> agent_secrets::SecretResult<agent_secrets::memory::SecretBytes> {
+        if let Some(make_err) = test_secret_store_get_failures()
+            .lock()
+            .map_err(|_| agent_secrets::SecretError::StorageFailure)?
+            .get(key)
+        {
+            return Err(make_err());
+        }
+
         let guard = test_secret_store_map()
             .lock()
             .map_err(|_| agent_secrets::SecretError::StorageFailure)?;
@@ -151,13 +167,23 @@ impl SecretStore for TestSecretStore {
 }
 
 #[cfg(test)]
-fn default_secret_store() -> Box<dyn SecretStore> {
+fn open_default_store() -> Box<dyn SecretStore> {
     Box::new(TestSecretStore)
 }
 
 #[cfg(not(test))]
-fn default_secret_store() -> Box<dyn SecretStore> {
+fn open_default_store() -> Box<dyn SecretStore> {
     agent_secrets::default_store()
+}
+
+#[cfg(test)]
+fn open_creating_store() -> Box<dyn SecretStore> {
+    Box::new(TestSecretStore)
+}
+
+#[cfg(not(test))]
+fn open_creating_store() -> Box<dyn SecretStore> {
+    agent_secrets::creating_store()
 }
 
 #[cfg(test)]
@@ -175,6 +201,21 @@ fn test_store_get(key: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 fn test_secret_store_delete_failures() -> &'static Mutex<HashSet<String>> {
     TEST_SECRET_STORE_DELETE_FAILURES.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+#[cfg(test)]
+fn test_secret_store_get_failures() -> &'static Mutex<TestGetFailures> {
+    TEST_SECRET_STORE_GET_FAILURES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Make `get(key)` fail with the error `make_err` builds. Not cleared by
+/// `test_store_clear_failures`, so a test needs a key of its own.
+#[cfg(test)]
+fn test_store_fail_get(key: &str, make_err: fn() -> agent_secrets::SecretError) {
+    test_secret_store_get_failures()
+        .lock()
+        .expect("test store get failures lock")
+        .insert(key.to_string(), make_err);
 }
 
 #[cfg(test)]

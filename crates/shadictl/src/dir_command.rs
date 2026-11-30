@@ -162,7 +162,7 @@ fn print_record_summary(record: &OasfRecord, reference: &str) {
 /// The token is then automatically picked up by `shadictl dir pull / info / search`
 /// without the user having to pass it explicitly.
 fn run_dir_login(args: DirLoginArgs, token_key: &str) -> ExitCode {
-    let mut cmd = Command::new(dirctl_binary());
+    let mut cmd = dirctl_command();
     cmd.arg("auth").arg("login");
 
     if args.no_browser {
@@ -225,7 +225,7 @@ fn ingest_dirctl_token(cache_path: &PathBuf, token_key: &str) -> Result<(), Stri
         .map_err(|e| format!("read {}: {}", cache_path.display(), e))?;
     let cached: DirctlCachedToken = serde_json::from_slice(&data)
         .map_err(|e| format!("parse {}: {}", cache_path.display(), e))?;
-    let store = default_secret_store();
+    let store = open_default_store();
     store
         .put(token_key, cached.access_token.as_bytes())
         .map_err(|e| format!("secret store put: {}", e))
@@ -240,10 +240,18 @@ fn dirctl_binary() -> String {
     std::env::var("SHADI_DIRCTL_BINARY").unwrap_or_else(|_| "dirctl".to_string())
 }
 
+/// A `dirctl` command that inherits none of SHADI's or SLIM's settings, seeds
+/// and agent keys included; only the DIR token is passed on.
+fn dirctl_command() -> Command {
+    let mut cmd = Command::new(dirctl_binary());
+    agentbridge::subprocess::withhold_for_dirctl(&mut cmd);
+    cmd
+}
+
 fn run_dir_pull(args: DirPullArgs, oidc_token: Option<&str>) -> ExitCode {
     let server_args = server_addr_args(&args.server_addr);
 
-    let mut cmd = Command::new(dirctl_binary());
+    let mut cmd = dirctl_command();
     cmd.arg("pull")
        .arg(&args.reference)
        .args(&server_args)
@@ -305,7 +313,7 @@ fn run_dir_pull(args: DirPullArgs, oidc_token: Option<&str>) -> ExitCode {
 fn run_dir_info(args: DirInfoArgs, oidc_token: Option<&str>) -> ExitCode {
     let server_args = server_addr_args(&args.server_addr);
 
-    let mut cmd = Command::new(dirctl_binary());
+    let mut cmd = dirctl_command();
     cmd.arg("info")
        .arg(&args.reference)
        .args(&server_args);
@@ -332,7 +340,7 @@ fn run_dir_info(args: DirInfoArgs, oidc_token: Option<&str>) -> ExitCode {
 fn run_dir_search(args: DirSearchArgs, token: Option<&str>) -> ExitCode {
     let server_args = server_addr_args(&args.server_addr);
 
-    let mut cmd = Command::new(dirctl_binary());
+    let mut cmd = dirctl_command();
     cmd.arg("search");
     for skill in &args.skill {
         cmd.arg("--skill").arg(skill);
@@ -371,7 +379,7 @@ fn run_dir_search(args: DirSearchArgs, token: Option<&str>) -> ExitCode {
 fn run_dir_verify(args: DirVerifyArgs, token: Option<&str>) -> ExitCode {
     let server_args = server_addr_args(&args.server_addr);
 
-    let mut cmd = Command::new(dirctl_binary());
+    let mut cmd = dirctl_command();
     cmd.arg("verify")
        .arg(&args.cid)
        .args(&server_args);
@@ -430,7 +438,7 @@ pub(crate) fn run_dir_command(cli: DirCli) -> ExitCode {
     // The token is never logged or printed; it flows only into `apply_token_auth`
     // which sets env vars on the child `dirctl` process.
     let keychain_token: Option<String> = if cli.gh_token.is_none() {
-        let store = default_secret_store();
+        let store = open_default_store();
         store.get(&cli.token_key).ok().and_then(|s| {
             let bytes = s.expose(|b| b.to_vec());
             secret_bytes_to_utf8(&bytes).ok()
@@ -552,7 +560,7 @@ mod tests {
                 server_addr: "localhost:9999".to_string(),
             }),
         };
-        let store = default_secret_store();
+        let store = open_default_store();
         let fetched = store.get(&cli.token_key).ok().and_then(|s| {
             let bytes = s.expose(|b| b.to_vec());
             secret_bytes_to_utf8(&bytes).ok()
@@ -566,7 +574,7 @@ mod tests {
         super::super::test_store_put(test_key, b"gho_keychain_token");
         let explicit_token = Some("gho_explicit_token".to_string());
         let keychain_token: Option<String> = if explicit_token.is_none() {
-            let store = default_secret_store();
+            let store = open_default_store();
             store.get(test_key).ok().and_then(|s| {
                 let bytes = s.expose(|b| b.to_vec());
                 secret_bytes_to_utf8(&bytes).ok()
@@ -596,7 +604,7 @@ mod tests {
         )
         .unwrap();
         ingest_dirctl_token(&tmp, "dir/test_oidc_token").expect("ingest should succeed");
-        let store = default_secret_store();
+        let store = open_default_store();
         let fetched = store.get("dir/test_oidc_token").expect("key should exist");
         let value = fetched.expose(|b| String::from_utf8_lossy(b).into_owned());
         assert_eq!(value, "header.payload.signature");

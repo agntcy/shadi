@@ -1112,7 +1112,7 @@ pub(crate) struct VerifyAgentIdentityArgs {
 }
 
 #[derive(Parser, Debug)]
-#[command(name = "put-key", about = "Store an OpenPGP key in the SHADI secret store")]
+#[command(name = "put-key", about = "Store an OpenPGP key in the SHADI secret store (creates the Linux keyring if missing)")]
 pub(crate) struct PutKeyArgs {
     #[arg(short = 'k', long = "key", value_name = "SECRET")]
     pub(crate) key: String,

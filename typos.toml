@@ -22,3 +22,5 @@ shadictl = "shadictl"
 BA = "BA"
 # A misspelled policy field, which a test checks is refused.
 requre = "requre"
+# Misspelled admission modes, which tests check are refused.
+opne = "opne"
