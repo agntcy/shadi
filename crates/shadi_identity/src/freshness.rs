@@ -130,8 +130,8 @@ impl Sealed {
     /// Parse, check freshness, and check the audience — everything [`open`]
     /// and [`open_deferred`] share, short of touching the replay cache.
     fn validate(payload: &[u8], self_did: Option<&str>) -> Result<(Sealed, u64), String> {
-        let sealed: Sealed = serde_json::from_slice(payload)
-            .map_err(|e| format!("not a sealed payload: {e}"))?;
+        let sealed: Sealed =
+            serde_json::from_slice(payload).map_err(|e| format!("not a sealed payload: {e}"))?;
         let now = now_unix()?;
         if now.abs_diff(sealed.iat) > FRESHNESS_WINDOW_SECS {
             return Err("sealed payload is outside the freshness window".to_string());
@@ -301,7 +301,10 @@ impl ReplayCache {
             table.insert_new(sender_did.to_string(), now);
         }
 
-        let (_, entries) = table.by_did.get_mut(sender_did).expect("just inserted or present");
+        let (_, entries) = table
+            .by_did
+            .get_mut(sender_did)
+            .expect("just inserted or present");
         entries.retain(|_, seen_at| *seen_at >= cutoff);
         if entries.contains_key(jti) {
             return false;
@@ -428,8 +431,7 @@ mod tests {
             principal_hint: None,
             body: b"x".to_vec(),
         };
-        let envelope =
-            wrap_signed_message(&id, &serde_json::to_vec(&sealed).unwrap()).unwrap();
+        let envelope = wrap_signed_message(&id, &serde_json::to_vec(&sealed).unwrap()).unwrap();
         assert!(verify_and_open(&envelope, None, &replay).is_ok());
     }
 

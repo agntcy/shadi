@@ -101,8 +101,13 @@ mod tests {
     #[test]
     fn owner_did_seals_into_peer_did_when_given() {
         let _env = crate::commands::AdmissionEnv::closed("did:key:zMember");
-        let config = owner_config("avatar", "copilot", "127.0.0.1:47357", Some("did:key:zOwner"))
-            .expect("closed admission");
+        let config = owner_config(
+            "avatar",
+            "copilot",
+            "127.0.0.1:47357",
+            Some("did:key:zOwner"),
+        )
+        .expect("closed admission");
         assert_eq!(config.peer_agent_id, "avatar");
         assert_eq!(config.destination, Some(owner_service_name("avatar")));
         assert_eq!(config.peer_did.as_deref(), Some("did:key:zOwner"));
@@ -111,8 +116,8 @@ mod tests {
     #[test]
     fn missing_owner_did_leaves_peer_did_none() {
         let _env = crate::commands::AdmissionEnv::closed("did:key:zMember");
-        let config = owner_config("avatar", "copilot", "127.0.0.1:47357", None)
-            .expect("closed admission");
+        let config =
+            owner_config("avatar", "copilot", "127.0.0.1:47357", None).expect("closed admission");
         assert_eq!(config.peer_did, None);
     }
 }

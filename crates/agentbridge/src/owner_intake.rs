@@ -148,7 +148,12 @@ impl OwnerExecutor {
         // treats `None` as "we don't know our own DID", not "refuse".
         let self_did = match self.owner.lock() {
             Ok(owner) => owner.owner_did(),
-            Err(_) => return (TaskState::Rejected, "refused: owner state is poisoned".to_string()),
+            Err(_) => {
+                return (
+                    TaskState::Rejected,
+                    "refused: owner state is poisoned".to_string(),
+                )
+            }
         };
         let (request, opened) = match admit(signed, now, Some(self_did.as_str()), &self.replay) {
             Ok(result) => result,
