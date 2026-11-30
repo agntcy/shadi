@@ -33,4 +33,14 @@ ignore = [
 	# the store's directory. Drop this entry once libsqlite3-sys depends on
 	# sqlcipher-src >=420.0.0.
 	"RUSTSEC-2026-0459",
+	# Scalar-multiplication bug in curve25519-dalek's AVX-512 backend, reached
+	# here through ed25519-dalek (shadictl, shadi_identity) and x25519-dalek
+	# (transitively via agntcy-slim-auth). At the locked 4.1.3, the advisory's
+	# own compatibility table says the AVX-512 backend only activates on
+	# nightly rustc with runtime AVX-512 detection; our CI and release builds
+	# are all stable-toolchain, so the vulnerable backend is never selected.
+	# The fix is ed25519-dalek/x25519-dalek >=3.0.0 (pulling curve25519-dalek
+	# >=5.1.0), a major bump that also needs agntcy-slim-auth to move off its
+	# own 2.x pin first — tracked in #638. Drop this entry once that lands.
+	"RUSTSEC-2026-0620",
 ]
