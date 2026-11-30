@@ -1206,7 +1206,7 @@ mod transport_tests {
             .did();
 
         // Even with a peer DID, and even though closed would not need one.
-        for bad in ["opne", "closed", "true", "1"] {
+        for bad in ["open-mode", "closed", "true", "1"] {
             let _env = AdmissionEnv::set(Some(bad), None);
             let err = require_peer_did_when_open(Some(&peer), "coordinate").expect_err(bad);
             assert!(err.contains("SHADI_SLIM_ADMISSION"), "{err}");
@@ -1318,7 +1318,7 @@ mod transport_tests {
         }
 
         // A bad value is neither closed (with a valid allow-list) nor open.
-        for bad in ["opne", "closed", "true", "1", "open;"] {
+        for bad in ["open-mode", "closed", "true", "1", "open;"] {
             let _env = AdmissionEnv::set(Some(bad), Some(&listed));
             for peer_did in [Some(peer.as_str()), None] {
                 let err = slim_app_auth("avatar", peer_did).err().expect(bad);

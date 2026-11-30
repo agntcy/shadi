@@ -371,7 +371,7 @@ impl TaskStore for BoundedTaskStore {
         // Sorted by id, so that pages are deterministic.
         matching.sort_by(|a, b| a.id.cmp(&b.id));
 
-        // Paging matches `InMemoryTaskStore`: an unparseable token is an
+        // Paging matches `InMemoryTaskStore`: an unparsable token is an
         // error, and a token past the end yields an empty page with no token.
         let page_size = resolve_page_size(req.page_size);
         let start = match &req.page_token {

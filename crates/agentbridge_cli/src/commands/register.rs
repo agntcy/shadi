@@ -3166,7 +3166,7 @@ test push ... FAILED
         }
 
         // A bad value stops startup, with or without an allow-list.
-        for bad in ["opne", "closed", "true", "1", "Open1", "yes"] {
+        for bad in ["open-mode", "closed", "true", "1", "Open1", "yes"] {
             for members in [None, Some(DID)] {
                 let _env = crate::commands::AdmissionEnv::set(Some(bad), members);
                 let err = listener_admission().unwrap_err();
