@@ -370,6 +370,20 @@ fn start_listeners(
     // Everything a reader elsewhere is told to dial, as against `slim_endpoint`
     // below, which is only how this process reaches its own node.
     let advertised = listeners.advertised_slim();
+    let a2a_interface = a2a_listen.map(card_interface_url);
+    warn_on_unreachable_locators(
+        &[("SLIM node", advertised), ("A2A interface", a2a_interface.as_deref())]
+            .into_iter()
+            .filter_map(|(name, addr)| addr.map(|addr| (name, addr)))
+            .collect::<Vec<_>>(),
+        &[
+            ("the A2A listener", a2a_listen),
+            ("the Directory it's published to", dir_publish.as_ref().map(|opts| opts.server)),
+        ]
+        .into_iter()
+        .filter_map(|(name, addr)| addr.map(|addr| (name, addr)))
+        .collect::<Vec<_>>(),
+    );
     // Don't announce an instance that can't start: the A2A address must be
     // free. Unannounced, SLIM still serves when a second listener fails.
     if let Some(listen) = a2a_listen.filter(|_| super::announce::enabled()) {
@@ -2266,6 +2280,78 @@ fn a2a_tls_dir() -> PathBuf {
 
 fn is_loopback_addr(addr: &SocketAddr) -> bool {
     addr.ip().is_loopback()
+}
+
+/// Whether `ip` is reachable only from this machine or its local link:
+/// loopback, or link-local (`169.254.0.0/16`, `fe80::/10`). Neither survives
+/// a hop to wherever a caller reached a published card from.
+fn is_local_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_link_local(),
+        std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.segments()[0] & 0xffc0 == 0xfe80,
+    }
+}
+
+/// Whether `locator` (scheme-optional, `host:port`, a bare host, or
+/// `localhost` in any of those forms) names a local-only address.
+/// `SocketAddr`'s own parser already takes `[::1]:port`; a bracketed literal
+/// with no port, or `localhost` itself, need the bracket/port stripped first.
+fn names_local_host(locator: &str) -> bool {
+    let authority = locator
+        .split_once("://")
+        .map_or(locator, |(_, rest)| rest)
+        .trim_end_matches('/');
+    if let Ok(addr) = authority.parse::<SocketAddr>() {
+        return is_local_ip(addr.ip());
+    }
+    if let Ok(ip) = authority.parse::<std::net::IpAddr>() {
+        return is_local_ip(ip);
+    }
+    let host = match authority.rsplit_once(']') {
+        Some((before, _after)) => before.trim_start_matches('['),
+        None => authority.rsplit_once(':').map_or(authority, |(host, _port)| host),
+    };
+    host.parse::<std::net::IpAddr>().is_ok_and(is_local_ip) || host.eq_ignore_ascii_case("localhost")
+}
+
+/// Warn when something this agent publishes names a loopback/link-local
+/// address while something a caller already had to reach to learn about it —
+/// the A2A listener's own bind address, or the Directory server it's
+/// published to — is not: whoever got that far isn't on this host, and the
+/// local address is no use to them.
+///
+/// Silent whenever every address involved is local too, which is the
+/// ordinary local-only setup (demos included) and needs no special-casing:
+/// `--dir-announce` is never treated as a front door, since its descriptor
+/// directory is read from the same host it's written on, loopback and all.
+fn warn_on_unreachable_locators(locators: &[(&str, &str)], front_doors: &[(&str, &str)]) {
+    let mut messages = Vec::new();
+    warn_on_unreachable_locators_into(locators, front_doors, &mut messages);
+    for message in messages {
+        eprintln!("[agentbridge] warning: {message}");
+    }
+}
+
+/// `warn_on_unreachable_locators`, collecting messages instead of printing
+/// them, so the condition is testable without capturing stderr.
+fn warn_on_unreachable_locators_into(
+    locators: &[(&str, &str)],
+    front_doors: &[(&str, &str)],
+    messages: &mut Vec<String>,
+) {
+    let Some(&(door_name, door_addr)) = front_doors.iter().find(|(_, addr)| !names_local_host(addr))
+    else {
+        return;
+    };
+    for &(locator_name, locator_addr) in locators {
+        if names_local_host(locator_addr) {
+            messages.push(format!(
+                "the {locator_name} advertises {locator_addr}, which only this machine can \
+                 reach, but {door_name} ({door_addr}) is not — a caller that reaches {door_name} \
+                 to read this card can't dial {locator_addr} back"
+            ));
+        }
+    }
 }
 
 /// The URL the card advertises for the `--a2a-listen` interface, which the
@@ -5437,6 +5523,92 @@ test push ... FAILED
             ..listeners
         };
         assert_eq!(none.advertised_slim(), None);
+    }
+
+    #[test]
+    fn names_local_host_covers_loopback_link_local_and_localhost_in_every_form() {
+        for local in [
+            "127.0.0.1:47660",
+            "127.0.0.1",
+            "localhost:8888",
+            "localhost",
+            "LOCALHOST",
+            "[::1]:47357",
+            "[::1]",
+            "::1",
+            "169.254.1.2:9000",
+            "[fe80::1]:9000",
+            "http://127.0.0.1:47660",
+            "https://localhost:8888/",
+        ] {
+            assert!(names_local_host(local), "{local} should be local");
+        }
+        for networked in [
+            "slim.example.org:443",
+            "https://slim.example.org:443",
+            "prod.gateway.ads.outshift.io:443",
+            "10.0.0.5:47660",
+            "203.0.113.7:8080",
+            "0.0.0.0:8080",
+            "[::]:8080",
+        ] {
+            assert!(!names_local_host(networked), "{networked} should not be local");
+        }
+    }
+
+    /// The scenario #616 reported: a loopback SLIM node reused as-is in a
+    /// record published to a real Directory.
+    #[test]
+    fn warns_when_the_slim_node_is_loopback_but_the_directory_is_not() {
+        let mut messages = Vec::new();
+        warn_on_unreachable_locators_into(
+            &[("SLIM node", "127.0.0.1:47660")],
+            &[("the Directory it's published to", "prod.gateway.ads.outshift.io:443")],
+            &mut messages,
+        );
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(messages[0].contains("127.0.0.1:47660"), "{messages:?}");
+        assert!(messages[0].contains("prod.gateway.ads.outshift.io:443"), "{messages:?}");
+    }
+
+    /// The `dir-group-discovery.md` demo: a loopback SLIM node published to a
+    /// loopback Directory. Both are local, so nothing is wrong and nothing
+    /// should warn — the false positive a flag-gated rule would produce.
+    #[test]
+    fn stays_silent_when_the_directory_is_loopback_too() {
+        let mut messages = Vec::new();
+        warn_on_unreachable_locators_into(
+            &[("SLIM node", "127.0.0.1:47660")],
+            &[("the Directory it's published to", "localhost:8888")],
+            &mut messages,
+        );
+        assert!(messages.is_empty(), "{messages:?}");
+    }
+
+    /// #616's highest-rated case: no `--dir` flag at all, a card merely
+    /// served and probed over a non-loopback A2A listener.
+    #[test]
+    fn warns_when_a_card_probed_over_a_networked_a2a_listener_carries_a_loopback_slim_node() {
+        let mut messages = Vec::new();
+        warn_on_unreachable_locators_into(
+            &[("SLIM node", "127.0.0.1:47660")],
+            &[("the A2A listener", "0.0.0.0:8080")],
+            &mut messages,
+        );
+        assert_eq!(messages.len(), 1, "{messages:?}");
+    }
+
+    /// A routable node is never the problem: only a local front door with a
+    /// local-only published address is checked for, not the reverse.
+    #[test]
+    fn a_networked_slim_node_is_never_flagged_by_a_loopback_front_door() {
+        let mut messages = Vec::new();
+        warn_on_unreachable_locators_into(
+            &[("SLIM node", "slim.example.org:443")],
+            &[("the A2A listener", "127.0.0.1:0")],
+            &mut messages,
+        );
+        assert!(messages.is_empty(), "{messages:?}");
     }
 
     #[test]
