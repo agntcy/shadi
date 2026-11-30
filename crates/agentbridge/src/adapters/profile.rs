@@ -258,23 +258,28 @@ pub struct ExecuteSpec {
 /// How a harness continues a session: where a run reports its session id,
 /// and how `{session}` hands that id to the next run. Exactly one of
 /// `json_field` / `stderr_prefix`, and one of `flag` / `args`.
+///
+/// Every field is private: nothing outside [`SessionSpec`]'s own `impl` reads
+/// one, so a profile format change here (like the `stderr_prefix`/`args`
+/// split Codex needed, which changed `json_field` and `flag` from `String` to
+/// `Option<String>`) never breaks a caller matching on this struct's shape.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SessionSpec {
     /// The id is this field of the JSON on stdout (Claude Code).
     #[serde(default)]
-    pub json_field: Option<String>,
+    json_field: Option<String>,
     /// The id is the rest of the stderr line starting with this (Codex).
     #[serde(default)]
-    pub stderr_prefix: Option<String>,
+    stderr_prefix: Option<String>,
     /// `{session}` renders `flag <id>`.
     #[serde(default)]
-    pub flag: Option<String>,
+    flag: Option<String>,
     /// `{session}` renders these, `{session_id}` replaced by the id, e.g. a
     /// `resume <id>` subcommand.
     #[serde(default)]
-    pub args: Option<Vec<String>>,
+    args: Option<Vec<String>>,
     #[serde(default)]
-    pub retry_stderr_contains: Option<String>,
+    retry_stderr_contains: Option<String>,
 }
 
 impl SessionSpec {
