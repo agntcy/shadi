@@ -167,22 +167,22 @@ impl SecretStore for TestSecretStore {
 }
 
 #[cfg(test)]
-fn default_secret_store() -> Box<dyn SecretStore> {
+fn open_default_store() -> Box<dyn SecretStore> {
     Box::new(TestSecretStore)
 }
 
 #[cfg(not(test))]
-fn default_secret_store() -> Box<dyn SecretStore> {
+fn open_default_store() -> Box<dyn SecretStore> {
     agent_secrets::default_store()
 }
 
 #[cfg(test)]
-fn creating_secret_store() -> Box<dyn SecretStore> {
+fn open_creating_store() -> Box<dyn SecretStore> {
     Box::new(TestSecretStore)
 }
 
 #[cfg(not(test))]
-fn creating_secret_store() -> Box<dyn SecretStore> {
+fn open_creating_store() -> Box<dyn SecretStore> {
     agent_secrets::creating_store()
 }
 

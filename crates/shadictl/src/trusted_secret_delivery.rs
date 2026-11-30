@@ -178,7 +178,7 @@ impl PendingTrustedSecretDelivery {
                 "trusted-secret-fd-env must be in NAME=ENV format",
             )?;
 
-            let store = default_secret_store();
+            let store = open_default_store();
             let mut pending = Self::default();
             let mut seen_names = HashSet::new();
             command.env(TRUSTED_SECRET_PROTOCOL_ENV, TRUSTED_SECRET_PROTOCOL_VALUE);
@@ -299,7 +299,7 @@ impl PendingTrustedSecretDelivery {
                 "trusted-secret-fd-env must be in NAME=ENV format",
             )?;
 
-            let store = default_secret_store();
+            let store = open_default_store();
             let mut pending = Self::default();
             let mut inherited_handles = Vec::new();
             let mut seen_names = HashSet::new();

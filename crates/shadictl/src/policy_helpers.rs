@@ -87,7 +87,7 @@ pub(crate) fn profile_defaults(profile: Option<LauncherProfile>) -> PolicyFile {
 pub(crate) use shadi_sandbox::is_command_blocked;
 
 pub(crate) fn list_keychain(prefix: Option<&str>) -> Result<(), String> {
-    let store = default_secret_store();
+    let store = open_default_store();
     let keys = list_keychain_with_store(store.as_ref(), prefix)?;
     for key in keys {
         println!("{}", key);
@@ -122,7 +122,7 @@ pub(crate) fn inject_keychain_secrets(command: &mut Command, mappings: &[String]
 
     let span = info_span!("shadi.secrets.inject", secret.count = mappings.len() as i64);
     let _guard = span.enter();
-    let store = default_secret_store();
+    let store = open_default_store();
     inject_keychain_with_store(store.as_ref(), command, mappings)
 }
 

@@ -502,7 +502,7 @@ pub(crate) fn resolve_default_shared_secret() -> Result<String, String> {
 
     let key_name = std::env::var("SHADI_SLIM_SHARED_SECRET_KEY")
         .unwrap_or_else(|_| DEFAULT_SHARED_SECRET_KEY.to_string());
-    let store = crate::default_secret_store();
+    let store = crate::open_default_store();
     let secret = store.get(&key_name).map_err(|err| {
         crate::policy_helpers::lookup_failure(
             format!("failed to read SLIM shared secret from {key_name}"),

@@ -1583,7 +1583,7 @@
         let key = unique_key("delete/me");
         test_store_put(&key, b"value");
 
-        let store = default_secret_store();
+        let store = open_default_store();
         store.delete(&key).expect("delete key");
 
         assert!(test_store_get(&key).is_none());
@@ -2692,7 +2692,7 @@
         ];
         assert_eq!(run_cli(cli), ExitCode::from(0));
 
-        let store = default_secret_store();
+        let store = open_default_store();
         store
             .delete(&format!("agents/{}/public", agent_name))
             .expect("delete public key");
@@ -2734,7 +2734,7 @@
         ];
         assert_eq!(run_cli(cli), ExitCode::from(0));
 
-        let store = default_secret_store();
+        let store = open_default_store();
         store
             .delete(&format!("agents/{}/did", agent_name))
             .expect("delete did");

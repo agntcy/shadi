@@ -73,7 +73,7 @@ fn resolve_credential_key(cli: &CredentialCli) -> Result<String, String> {
         return Ok(key.to_string());
     }
 
-    let secret = default_secret_store()
+    let secret = open_default_store()
         .get(&cli.key_name)
         .map_err(|err| lookup_failure(format!("missing SHADI key: {}", cli.key_name), &err))?;
     let raw = secret.expose(|bytes| bytes.to_vec());
@@ -314,7 +314,7 @@ fn agent_identity(prefix: &str, agent: &str) -> Result<shadi_identity::AgentIden
         return shadi_identity::agent_identity_from_env(agent).map_err(|err| err.to_string());
     }
     let name = format!("{prefix}/{agent}/private");
-    let secret = default_secret_store()
+    let secret = open_default_store()
         .get(&name)
         .map_err(|err| lookup_failure(format!("missing SHADI key: {name}"), &err))?;
     let encoded = secret.expose(|bytes| bytes.to_vec());

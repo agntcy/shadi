@@ -225,7 +225,7 @@ fn ingest_dirctl_token(cache_path: &PathBuf, token_key: &str) -> Result<(), Stri
         .map_err(|e| format!("read {}: {}", cache_path.display(), e))?;
     let cached: DirctlCachedToken = serde_json::from_slice(&data)
         .map_err(|e| format!("parse {}: {}", cache_path.display(), e))?;
-    let store = default_secret_store();
+    let store = open_default_store();
     store
         .put(token_key, cached.access_token.as_bytes())
         .map_err(|e| format!("secret store put: {}", e))
@@ -438,7 +438,7 @@ pub(crate) fn run_dir_command(cli: DirCli) -> ExitCode {
     // The token is never logged or printed; it flows only into `apply_token_auth`
     // which sets env vars on the child `dirctl` process.
     let keychain_token: Option<String> = if cli.gh_token.is_none() {
-        let store = default_secret_store();
+        let store = open_default_store();
         store.get(&cli.token_key).ok().and_then(|s| {
             let bytes = s.expose(|b| b.to_vec());
             secret_bytes_to_utf8(&bytes).ok()
@@ -560,7 +560,7 @@ mod tests {
                 server_addr: "localhost:9999".to_string(),
             }),
         };
-        let store = default_secret_store();
+        let store = open_default_store();
         let fetched = store.get(&cli.token_key).ok().and_then(|s| {
             let bytes = s.expose(|b| b.to_vec());
             secret_bytes_to_utf8(&bytes).ok()
@@ -574,7 +574,7 @@ mod tests {
         super::super::test_store_put(test_key, b"gho_keychain_token");
         let explicit_token = Some("gho_explicit_token".to_string());
         let keychain_token: Option<String> = if explicit_token.is_none() {
-            let store = default_secret_store();
+            let store = open_default_store();
             store.get(test_key).ok().and_then(|s| {
                 let bytes = s.expose(|b| b.to_vec());
                 secret_bytes_to_utf8(&bytes).ok()
@@ -604,7 +604,7 @@ mod tests {
         )
         .unwrap();
         ingest_dirctl_token(&tmp, "dir/test_oidc_token").expect("ingest should succeed");
-        let store = default_secret_store();
+        let store = open_default_store();
         let fetched = store.get("dir/test_oidc_token").expect("key should exist");
         let value = fetched.expose(|b| String::from_utf8_lossy(b).into_owned());
         assert_eq!(value, "header.payload.signature");
