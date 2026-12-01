@@ -24,3 +24,5 @@ BA = "BA"
 requre = "requre"
 # Misspelled admission modes, which tests check are refused.
 opne = "opne"
+# A test truncates "café" to "caf…" to check a preview stays valid UTF-8.
+caf = "caf"
