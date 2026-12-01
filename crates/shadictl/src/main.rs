@@ -11,26 +11,16 @@ use std::collections::HashMap;
 #[cfg(test)]
 use std::sync::{Mutex, OnceLock};
 
-use base64::Engine;
 use clap::{ArgAction, Parser, Subcommand};
-#[cfg(not(test))]
-use reqwest::blocking::Client;
-#[cfg(not(test))]
-use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, USER_AGENT};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use shadi_sandbox::{spawn_sandboxed, NetAllowlist, NetProxy, SandboxPolicy};
 use agent_secrets::SecretStore;
 use shadi_memory::{MemoryEntry, SqlCipherStore};
-#[cfg(test)]
-use sequoia_openpgp as openpgp;
 use tracing::{field, info_span};
 
 mod memory_command;
-mod credential_command;
-mod credential_issue;
-mod identity_command;
 mod cli_types;
 mod dir_command;
 mod introspection_command;
@@ -38,6 +28,7 @@ mod policy_helpers;
 mod policy_watch;
 mod resource_info;
 mod sandbox_snapshot;
+mod secret_store_command;
 mod secrets_command;
 mod slim_shell;
 mod slim_a2a;
@@ -48,11 +39,10 @@ mod trusted_secret_delivery;
 mod shell_command;
 
 use cli_types::*;
-use credential_command::*;
 use dir_command::*;
 use introspection_command::*;
-use identity_command::*;
 use memory_command::*;
+use secret_store_command::*;
 use policy_helpers::*;
 use policy_watch::*;
 use sandbox_snapshot::*;
@@ -301,16 +291,9 @@ fn run_named_command(command: Commands) -> ExitCode {
         Commands::Config(command) => run_config_command(command),
         Commands::Policy(command) => run_policy_command(command),
         Commands::Memory(command) => run_memory_command(command),
-        Commands::Credential(command) => run_credential_command(command),
         Commands::Trace(command) => run_trace_command(command),
-        Commands::DidFromGpg(command) => run_did_from_gpg_command(command),
-        Commands::DidFromGitHub(command) => run_did_from_github_command(command),
-        Commands::DidFromSsh(command) => run_did_from_ssh_command(command),
         Commands::StoreGet(command) => run_get_secret_command(command),
         Commands::StoreDelete(command) => run_delete_secret_command(command),
-        Commands::DeriveAgentDid(command) => run_derive_agent_did_command(command),
-        Commands::DeriveAgentIdentity(command) => run_derive_agent_identity_command(command),
-        Commands::VerifyAgentIdentity(command) => run_verify_agent_identity_command(command),
         Commands::PutKey(command) => run_put_key_command(command),
         Commands::Slim(command) => run_slim_command(command),
         Commands::Shell(args) => run_shell_command(args, &[]),
