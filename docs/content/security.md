@@ -59,8 +59,10 @@ admission time — see the note below.
 
 ## Human-to-agent linkage verification
 
-Use `shadictl verify-agent-identity` to recompute the expected agent key and
-DID from the same human source and compare them to stored values.
+Use `polisctl verify-agent-identity` to recompute the expected agent key and
+DID from the same human source and compare them to stored values. This command
+and the rest of the identity surface moved out of `shadictl` to
+[agntcy/polis](https://github.com/agntcy/polis); `shadictl` is sandboxing only.
 
 If a human DID binding is stored (`{prefix}/{agent}/human_did`), verification
 can additionally assert that the binding matches a specific human DID key.
