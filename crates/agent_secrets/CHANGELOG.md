@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0](https://github.com/agntcy/shadi/compare/agntcy-shadi-agent-secrets-v0.4.2...agntcy-shadi-agent-secrets-v0.5.0) - 2026-11-30
+
+### Added
+
+- *(secrets)* [**breaking**] add an encrypted keyring file store on Linux ([#583](https://github.com/agntcy/shadi/pull/583))
+
 ## [0.4.2](https://github.com/agntcy/shadi/compare/agntcy-shadi-agent-secrets-v0.4.1...agntcy-shadi-agent-secrets-v0.4.2) - 2026-10-16
 
 ### Added
