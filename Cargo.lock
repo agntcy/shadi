@@ -333,8 +333,6 @@ dependencies = [
  "agntcy-shadi-telemetry",
  "agntcy-slim-bindings",
  "agntcy-slim-config",
- "agntcy-slim-persistence",
- "agntcy-slim-proto",
  "agntcy-slim-rpc",
  "async-trait",
  "base64 0.23.1",
