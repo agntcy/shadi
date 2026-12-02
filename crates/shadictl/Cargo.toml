@@ -3,7 +3,7 @@ name = "agntcy-shadi-cli"
 version = "0.4.0"
 edition = "2021"
 rust-version = "1.98"
-description = "Command-line interface for SHADI policy, secrets, memory, and SLIM operations."
+description = "Command-line interface for SHADI policy, secrets, memory, and sandboxing."
 license.workspace = true
 repository.workspace = true
 
@@ -44,6 +44,8 @@ tracing = "0.1"
 rustyline = "15"
 libc = "0.2"
 unicode-width = "0.2"
+# Windows Ctrl-C handling for the sandboxed child (sandbox_snapshot.rs); unix
+# uses signal-hook below.
 ctrlc = "3.5"
 signal-hook = "0.4"
 tokio = { version = "1", features = ["rt", "sync", "time"] }

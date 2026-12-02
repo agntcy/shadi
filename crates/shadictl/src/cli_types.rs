@@ -156,8 +156,6 @@ pub(crate) enum Commands {
     StoreDelete(DeleteSecretArgs),
     #[command(name = "put-key")]
     PutKey(PutKeyArgs),
-    #[command(name = "slim")]
-    Slim(SlimCli),
     /// Interactive terminal for managing SHADI sandbox sessions
     #[command(name = "shell")]
     Shell(ShellArgs),
@@ -188,120 +186,11 @@ pub(crate) struct DirCli {
     pub(crate) command: DirCommand,
 }
 
-#[derive(Parser, Debug)]
-#[command(name = "slim", about = "Native SLIM operations managed by SHADI")]
-pub(crate) struct SlimCli {
-    #[command(subcommand)]
-    pub(crate) command: SlimCommand,
-}
 
-#[derive(Subcommand, Debug)]
-pub(crate) enum SlimCommand {
-    #[command(
-        name = "create-group",
-        about = "Create a SLIM group with members resolved from Agent Directory discovery \
-                 and/or named explicitly, then drop into the interactive shell as its moderator"
-    )]
-    CreateGroup(SlimCreateGroupArgs),
-}
 
-#[derive(clap::Args, Clone, Debug)]
-pub(crate) struct SlimA2AEchoPeerArgs {
-    #[arg(long, env = "SLIM_ENDPOINT", value_name = "ENDPOINT")]
-    pub(crate) endpoint: Option<String>,
 
-    #[arg(long, env = "SHADI_AGENT_ID", default_value = "secops-a")]
-    pub(crate) agent_id: String,
 
-    #[arg(long, default_value_t = 20)]
-    pub(crate) listen_timeout_seconds: u64,
 
-    #[arg(long)]
-    pub(crate) ready_file: Option<PathBuf>,
-
-    #[arg(long, default_value_t = false)]
-    pub(crate) start_local_node: bool,
-}
-
-#[derive(clap::Args, Clone, Debug)]
-pub(crate) struct SlimA2ASendArgs {
-    #[arg(long, env = "SLIM_ENDPOINT", value_name = "ENDPOINT")]
-    pub(crate) endpoint: Option<String>,
-
-    #[arg(long, env = "SHADI_AGENT_ID", default_value = "avatar")]
-    pub(crate) agent_id: String,
-
-    #[arg(long, default_value = "secops-a")]
-    pub(crate) peer_agent_id: String,
-
-    #[arg(long)]
-    pub(crate) destination: Option<String>,
-
-    #[arg(long, default_value = "hello from SHADI A2A")]
-    pub(crate) message: String,
-
-    #[arg(long, default_value_t = false)]
-    pub(crate) stream: bool,
-
-    #[arg(long, default_value_t = 20)]
-    pub(crate) timeout_seconds: u64,
-
-    #[arg(long, default_value = "shadictl-a2a-session")]
-    pub(crate) session_id: String,
-}
-
-#[derive(clap::Args, Clone, Debug)]
-pub(crate) struct SlimA2ACollaborateArgs {
-    #[arg(long, env = "SLIM_ENDPOINT", value_name = "ENDPOINT")]
-    pub(crate) endpoint: Option<String>,
-
-    #[arg(long, env = "SHADI_AGENT_ID", default_value = "avatar")]
-    pub(crate) agent_id: String,
-
-    /// Comma-separated agent ids of the other group members.
-    #[arg(long, value_name = "ID1,ID2,...")]
-    pub(crate) peer_agent_ids: String,
-
-    #[arg(long, default_value = "hello from SHADI A2A")]
-    pub(crate) message: String,
-
-    #[arg(long, default_value_t = 20)]
-    pub(crate) timeout_seconds: u64,
-}
-
-#[derive(clap::Args, Clone, Debug)]
-pub(crate) struct SlimCreateGroupArgs {
-    /// Channel to create, e.g. agntcy/shadi/my-room.
-    pub(crate) channel: String,
-
-    /// Member source spec, repeatable: skill:<skill> (DIR records) |
-    /// running:<skill> (running agents, through the dir-runtime at --runtime)
-    /// | did:<did> | explicit:<name>=<did>[@<endpoint>]. Resolved candidates' DIDs are
-    /// unioned into this group's trust set (SLIM_MEMBER_DIDS) — resolving a
-    /// candidate does not by itself invite it into the live session; use
-    /// `/slim invite <name>` or `/slim invite-from <spec>` for that. A
-    /// running: agent's skills and DID are its own claims: any workload that
-    /// claims a matching skill joins the trust set.
-    #[arg(long = "members", value_name = "SPEC")]
-    pub(crate) members: Vec<String>,
-
-    /// Agent Directory server address (used by skill:/did: member specs).
-    #[arg(long, default_value = "prod.gateway.ads.outshift.io:443")]
-    pub(crate) dir_server: String,
-
-    /// dir-runtime address for running: member specs (a local `dirctl
-    /// daemon`); it gets no GitHub token.
-    #[arg(long, default_value = agentbridge::member_source::DEFAULT_RUNTIME_ADDR)]
-    pub(crate) runtime: String,
-
-    /// GitHub token for DIR authentication (or set DIRECTORY_CLIENT_GITHUB_TOKEN).
-    #[arg(long)]
-    pub(crate) gh_token: Option<String>,
-
-    /// Max results per resolved skill:/did:/running: member source.
-    #[arg(long, default_value_t = 20)]
-    pub(crate) limit: usize,
-}
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum DirCommand {
