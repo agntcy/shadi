@@ -78,5 +78,8 @@ jobs:
           lychee --include-fragments
           --remap "https://github\.com/agntcy/shadi/(?:blob|tree)/main/(.*) file://$PWD/\$1"
           'docs/content/**/*.md'
+          'README.md' 'CONTRIBUTING.md' 'SECURITY.md' 'CODE_OF_CONDUCT.md'
+          'CONTRIBUTORS.md' 'MAINTAINERS.md'
+          'crates/*/README.md' 'examples/**/README.md'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
