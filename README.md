@@ -23,6 +23,26 @@ and talks to peers over SLIM, wherever they are registered. `list --local`
 shows listeners on this host; `delegate`, `handoff`, and `coordinate` reach
 a `slim://` peer on this machine or another.
 
+## Being split into three
+
+This repository is being separated into three, each releasing its own
+crates. Everything still builds and ships from here while that happens; no
+crate has been renamed and nothing published has moved.
+
+- **shadi** keeps the host side: the sandbox, `shadictl`, and encrypted local
+  memory.
+- [**polis**](https://github.com/agntcy/polis) takes identity and trust —
+  `did:key` identities, trust policy, credentials and the secret store — with
+  `polisctl` for the commands that used to live in `shadictl`.
+- [**agentbridge**](https://github.com/agntcy/agentbridge) takes the
+  interconnect: the bridge, MAS, A2A and the SLIM transport, including
+  `agentbridge slim`.
+
+So some of what this page describes below is on its way elsewhere: identity
+verification and credentials to polis, the SLIM node and the A2A
+interconnect to agentbridge. Progress is tracked in
+[#647](https://github.com/agntcy/shadi/issues/647).
+
 ## Why this repo
 
 For teams that want a locked-down host for the agents they run locally, and
