@@ -10,6 +10,10 @@ include_verbatim = false
 # Do not probe 127.0.0.1 / localhost demo endpoints.
 exclude_loopback = true
 
+# The workspace Slack answers unauthenticated requests with 403; it is a
+# sign-in wall, not a dead link.
+exclude = ["^https://agntcy\\.slack\\.com"]
+
 max_retries = 3
 retry_wait_time = 2
 timeout = 20

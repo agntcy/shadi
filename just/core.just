@@ -86,7 +86,7 @@ docs-lint-markdown:
 [group('docs')]
 [doc('Check published Markdown links with lychee.')]
 docs-lint-links:
-  lychee --include-fragments --remap "https://github\.com/agntcy/shadi/(?:blob|tree)/main/(.*) file://$PWD/\$1" 'docs/content/**/*.md'
+  lychee --include-fragments --remap "https://github\.com/agntcy/shadi/(?:blob|tree)/main/(.*) file://$PWD/\$1" 'docs/content/**/*.md' 'README.md' 'CONTRIBUTING.md' 'SECURITY.md' 'CODE_OF_CONDUCT.md' 'CONTRIBUTORS.md' 'MAINTAINERS.md' 'crates/*/README.md' 'examples/**/README.md'
 
 [group('docs')]
 [doc('Check Docs lint workflow path filters against GitHub glob rules.')]
