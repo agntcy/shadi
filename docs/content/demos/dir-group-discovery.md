@@ -36,13 +36,23 @@ and `/slim join` are untouched by any of this.
 # 1. Build the CLIs
 cargo build -p agntcy-shadi-cli -p agntcy-agentbridge-cli
 
-# 2. Generate mTLS material for the SLIM transport (one CA + client/server certs)
+# 2. Build the SLIM node, which lives in agntcy/agentbridge
+git clone https://github.com/agntcy/agentbridge /tmp/agentbridge
+cargo build --manifest-path /tmp/agentbridge/Cargo.toml -p agntcy-agentbridge-cli
+export AGENTBRIDGE=/tmp/agentbridge/target/debug/agentbridge
+
+# 3. Generate mTLS material for the SLIM transport (one CA + client/server certs)
 export DEMO=/tmp/shadi-dir-demo
 bash tools/generate_slim_mtls_certs.sh "$DEMO/shadi-slim-mtls"
 
-# 3. Install dirctl if you don't already have it
+# 4. Install dirctl if you don't already have it
 brew tap agntcy/dir https://github.com/agntcy/dir/ && brew install dirctl
 ```
+
+The SLIM node moved to [agntcy/agentbridge](https://github.com/agntcy/agentbridge),
+so this workspace's `agentbridge` binary has no `slim` commands. The published
+`agntcy-agentbridge-cli` predates the move, so `cargo install` does not have them
+either — build from that repository until it releases.
 
 ### Start a local Agent Directory node
 
@@ -91,7 +101,7 @@ hand-written list.
 
 ```bash
 source docs/content/demos/demo-env-dir.sh
-target/debug/shadictl slim start-node
+"$AGENTBRIDGE" slim start-node
 ```
 
 ```text
