@@ -503,7 +503,8 @@ records: the `running:<skill>` member source finds them through
 `dirctl runtime list` instead of a record search. This step uses that demo's
 environment and SLIM setup, not `demo-env-runtime.sh`: in each terminal
 `source docs/content/demos/demo-env-dir.sh` (it sets `SLIM_ENDPOINT` and the
-mTLS material) and start the node with `shadictl slim start-node`. That script
+mTLS material) and start the node with `agentbridge slim start-node`, built from
+agntcy/agentbridge as that demo's prerequisites show. That script
 clears `SLIM_MEMBER_DIDS` and doesn't pick a `dirctl`, so after sourcing it, put
 the moderator's DID (from `/slim whoami`, as that demo shows) in each agent's
 `SLIM_MEMBER_DIDS`, and point `SHADI_DIRCTL_BINARY` at the `dirctl` built in the
