@@ -32,7 +32,6 @@ mod secret_store_command;
 mod secrets_command;
 mod slim_shell;
 mod slim_a2a;
-mod slim_controller;
 mod snapshot_command;
 mod trace_command;
 mod trusted_secret_delivery;
@@ -304,62 +303,13 @@ fn run_named_command(command: Commands) -> ExitCode {
 fn run_slim_command(command: SlimCli) -> ExitCode {
     // a2a-grpc / tonic-tls enable rustls `ring` beside SLIM's aws-lc-rs.
     // rustls then skips auto-install; mTLS connect hangs or fails before
-    // a2a-echo-peer can write --ready-file (Windows CI).
+    // the group session is created (Windows CI).
     slim_config::tls::provider::initialize_crypto_provider();
     match command.command {
-        SlimCommand::StartNode => match slim_shell::run_foreground_node() {
-            Ok(()) => ExitCode::from(0),
-            Err(err) => {
-                eprintln!("{}", err);
-                ExitCode::from(1)
-            }
-        },
-        SlimCommand::A2AEchoPeer(args) => match slim_a2a::run_a2a_echo_peer(args) {
-            Ok(()) => ExitCode::from(0),
-            Err(err) => {
-                eprintln!("{}", err);
-                ExitCode::from(1)
-            }
-        },
-        SlimCommand::A2ASend(args) => match slim_a2a::run_a2a_send(args) {
-            Ok(()) => ExitCode::from(0),
-            Err(err) => {
-                eprintln!("{}", err);
-                ExitCode::from(1)
-            }
-        },
-        SlimCommand::A2ACollaborate(args) => match slim_a2a::run_a2a_collaborate(args) {
-            Ok(()) => ExitCode::from(0),
-            Err(err) => {
-                eprintln!("{}", err);
-                ExitCode::from(1)
-            }
-        },
-        SlimCommand::Controller { command } => run_controller_command(command),
         SlimCommand::CreateGroup(args) => shell_command::run_slim_create_group_command(args),
     }
 }
 
-fn run_controller_command(command: ControllerCommand) -> ExitCode {
-    let result = match command {
-        ControllerCommand::Connect(args) => slim_controller::run_controller_connect(args),
-        ControllerCommand::ListRoutes(args) => slim_controller::run_controller_list_routes(args),
-        ControllerCommand::ListConnections(args) => {
-            slim_controller::run_controller_list_connections(args)
-        }
-    };
-    exit_code_for(result)
-}
-
-fn exit_code_for(result: Result<(), String>) -> ExitCode {
-    match result {
-        Ok(()) => ExitCode::from(0),
-        Err(err) => {
-            eprintln!("{}", err);
-            ExitCode::from(1)
-        }
-    }
-}
 
 fn run_cli(mut cli: Cli) -> ExitCode {
     if let Some(command) = cli.subcommand.take() {
