@@ -7,6 +7,13 @@ workspace-wide view of each release.
 
 ## [Unreleased]
 
+## [0.3.1](https://github.com/agntcy/shadi/compare/agntcy-shadi-cli-v0.3.0...agntcy-shadi-cli-v0.3.1) - 2026-12-02
+
+### Other
+
+- *(shadictl)* drop the SLIM commands that moved to agentbridge ([#655](https://github.com/agntcy/shadi/pull/655))
+- *(shadictl)* drop the credential and identity commands ([#652](https://github.com/agntcy/shadi/pull/652))
+
 ## [0.3.0](https://github.com/agntcy/shadi/compare/agntcy-shadi-cli-v0.2.0...agntcy-shadi-cli-v0.3.0) - 2026-10-16
 
 ### Added

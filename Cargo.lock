@@ -318,7 +318,7 @@ dependencies = [
 
 [[package]]
 name = "agntcy-shadi-cli"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "a2a-client-lf",
  "a2a-lf",
