@@ -1,4 +1,4 @@
-# SHADI and AgentBridge
+# SHADI
 
 [![Docs](https://github.com/agntcy/shadi/actions/workflows/docs-pages.yml/badge.svg?branch=main)](https://github.com/agntcy/shadi/actions/workflows/docs-pages.yml)
 [![Docs Site](https://img.shields.io/badge/docs-agntcy.github.io%2Fshadi-blue)](https://agntcy.github.io/shadi)
@@ -9,19 +9,18 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/14437/badge)](https://www.bestpractices.dev/projects/14437)
 
 **SHADI** (Secure Host for Agentic AI Dynamic Instantiation) hardens *this*
-machine. **AgentBridge** connects agents that may live on this host or on
-other hosts.
+machine. It is the local security boundary: identity verification, gated
+secret access, OS-level sandboxing, encrypted local memory, and the SLIM
+node this host admits. It does not control a remote agent's process, files,
+or sandbox — only what runs here.
 
-SHADI is the local security boundary: identity verification, gated secret
-access, OS-level sandboxing, encrypted local memory, and the SLIM node this
-host admits. It does not control a remote agent's process, files, or
-sandbox — only what runs here.
-
-AgentBridge is the A2A interconnect across that gap. It wraps Claude Code,
-Copilot, Codex, Cursor Agent, or any `CliAdapter` as a DID-signed listener
-and talks to peers over SLIM, wherever they are registered. `list --local`
-shows listeners on this host; `delegate`, `handoff`, and `coordinate` reach
-a `slim://` peer on this machine or another.
+Reaching agents on *other* hosts is
+[AgentBridge](https://github.com/agntcy/agentbridge)'s job, and it is its own
+project now. This repository still builds and publishes the pre-split
+`agntcy-agentbridge` and `agntcy-agentbridge-cli` crates, and the `agentbridge`
+Homebrew formula and WinGet manifest below still come from here — until
+[#650](https://github.com/agntcy/shadi/issues/650) retires them. New work on
+the interconnect happens in that repository, under `agntcy-agentbridge-*`.
 
 ## Being split into three
 
@@ -55,13 +54,13 @@ a way to pass work to agents that are not on that host.
 - Constrain what a local process can read, write, execute, and reach.
 - Keep this host's memory encrypted at rest.
 - Admit only authenticated SLIM peers onto this host's node.
-- Reach agents on other hosts over A2A (`agentbridge`), not ad-hoc pipes.
+- Reach agents on other hosts over A2A ([agentbridge](https://github.com/agntcy/agentbridge)), not ad-hoc pipes.
 - Audit local changes with snapshots and runtime inspection tools.
 
 ## What You Get
 
 - [`shadictl`](https://agntcy.github.io/shadi/cli/#shadictl-shadi): the main CLI for policy, sandbox execution, secrets, memory, and shell control. Identity and credential commands are `polisctl`'s now.
-- [`agentbridge`](https://agntcy.github.io/shadi/agentbridge/): the A2A interconnect across hosts — coding CLIs (Claude Code, Copilot, Codex, Cursor Agent) are the flagship peers.
+- [`agentbridge`](https://github.com/agntcy/agentbridge): the A2A interconnect across hosts — coding CLIs (Claude Code, Copilot, Codex, Cursor Agent) are the flagship peers. Built here until #650; developed there.
 - [`shadi_sandbox`](https://agntcy.github.io/shadi/architecture/#sandbox-layer): OS-enforced sandbox policy.
 - [`agent_secrets`](https://agntcy.github.io/shadi/architecture/#secrets-layer): keychain-backed secret storage and verification gates.
 - [`shadi_memory`](https://agntcy.github.io/shadi/architecture/#memory-layer): SQLCipher-backed local memory.
@@ -117,7 +116,7 @@ The demo bot runs a compact end-to-end check across secrets, memory, sandboxing,
 ## Learn More
 
 - Start here: [Getting Started](https://agntcy.github.io/shadi/getting_started/)
-- Agent interconnect: [AgentBridge](https://agntcy.github.io/shadi/agentbridge/)
+- Agent interconnect: [AgentBridge](https://github.com/agntcy/agentbridge)
 - Token-passing coding demo: [Round-robin Rust](https://agntcy.github.io/shadi/demos/collab-rust/)
 - System model: [Architecture](https://agntcy.github.io/shadi/architecture/)
 - Security model: [Security Notes](https://agntcy.github.io/shadi/security/)
