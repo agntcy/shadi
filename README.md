@@ -26,22 +26,25 @@ a `slim://` peer on this machine or another.
 ## Being split into three
 
 This repository is being separated into three, each releasing its own
-crates. Everything still builds and ships from here while that happens; no
-crate has been renamed and nothing published has moved.
+crates. Everything still builds and ships from here while that happens, and
+nothing *this* repository publishes has been renamed or moved.
 
 - **shadi** keeps the host side: the sandbox, `shadictl`, and encrypted local
   memory.
-- [**polis**](https://github.com/agntcy/polis) takes identity and trust —
-  `did:key` identities, trust policy, credentials and the secret store — with
-  `polisctl` for the commands that used to live in `shadictl`.
-- [**agentbridge**](https://github.com/agntcy/agentbridge) takes the
+- [**polis**](https://github.com/agntcy/polis) has taken identity and trust —
+  `did:key` identities, trust policy, credentials and the secret store — and
+  `polisctl` now carries the commands that used to live in `shadictl`. Its
+  crates are renamed `agntcy-polis-*` and are awaiting their first release.
+- [**agentbridge**](https://github.com/agntcy/agentbridge) has taken the
   interconnect: the bridge, MAS, A2A and the SLIM transport, including
-  `agentbridge slim`.
+  `agentbridge slim`. Its crates are renamed `agntcy-agentbridge-*`; the ones
+  published so far still ship from here.
 
 So some of what this page describes below is on its way elsewhere: identity
 verification and credentials to polis, the SLIM node and the A2A
-interconnect to agentbridge. Progress is tracked in
-[#647](https://github.com/agntcy/shadi/issues/647).
+interconnect to agentbridge. Until [#650](https://github.com/agntcy/shadi/issues/650)
+retires the transferred crates, they are still built and released here.
+Progress is tracked in [#647](https://github.com/agntcy/shadi/issues/647).
 
 ## Why this repo
 
@@ -57,12 +60,12 @@ a way to pass work to agents that are not on that host.
 
 ## What You Get
 
-- [`shadictl`](https://agntcy.github.io/shadi/cli/#shadictl-shadi): the main CLI for policy, sandbox execution, identity, secrets, memory, and shell control.
+- [`shadictl`](https://agntcy.github.io/shadi/cli/#shadictl-shadi): the main CLI for policy, sandbox execution, secrets, memory, and shell control. Identity and credential commands are `polisctl`'s now.
 - [`agentbridge`](https://agntcy.github.io/shadi/agentbridge/): the A2A interconnect across hosts — coding CLIs (Claude Code, Copilot, Codex, Cursor Agent) are the flagship peers.
-- [`shadi_sandbox`](https://agntcy.github.io/shadi/architecture/#2-sandbox-layer): OS-enforced sandbox policy.
-- [`agent_secrets`](https://agntcy.github.io/shadi/architecture/#1-secrets-layer): keychain-backed secret storage and verification gates.
-- [`shadi_memory`](https://agntcy.github.io/shadi/architecture/#3-memory-layer): SQLCipher-backed local memory.
-- [`agent_transport_slim`](https://agntcy.github.io/shadi/architecture/#4-transport-layer): secure transport and stdio bridge support.
+- [`shadi_sandbox`](https://agntcy.github.io/shadi/architecture/#sandbox-layer): OS-enforced sandbox policy.
+- [`agent_secrets`](https://agntcy.github.io/shadi/architecture/#secrets-layer): keychain-backed secret storage and verification gates.
+- [`shadi_memory`](https://agntcy.github.io/shadi/architecture/#memory-layer): SQLCipher-backed local memory.
+- [`agent_transport_slim`](https://agntcy.github.io/shadi/architecture/#transport-layer): secure transport and stdio bridge support.
 - [`examples/shadi_demo_bot`](examples/shadi_demo_bot/README.md): a Rust demo bot that exercises the main SHADI features, including SLIM messaging.
 
 ## Install the CLI
