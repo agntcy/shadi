@@ -7,27 +7,28 @@
 - **shadictl** — the CLI: policy, sandbox execution, secrets, memory, trace
   and directory access.
 
-Platform-specific secret backends live under `agent_secrets/src/platform`.
+Platform-specific secret backends live in polis, under
+`polis_secrets/src/platform`.
 
-## What is still built here but owned elsewhere
+## What moved out
 
-The workspace has not finished splitting. These crates are still built and
-published from this repository, and go dormant once their new homes publish —
-tracked in [#650](https://github.com/agntcy/shadi/issues/650) and
-[#647](https://github.com/agntcy/shadi/issues/647).
+The split is done. Identity, trust policy and credentials are
+[polis](https://github.com/agntcy/polis); the bridge, MAS, A2A and the SLIM
+transport are [agentbridge](https://github.com/agntcy/agentbridge). Each
+repository publishes its own crates.
 
-| Crate | Moves to |
-| --- | --- |
-| `agent_secrets` | [polis](https://github.com/agntcy/polis) |
-| `shadi_identity` | polis |
-| `shadi_credential` | polis |
-| `shadi_telemetry` | polis |
-| `agentbridge`, `agentbridge_cli` | [agentbridge](https://github.com/agntcy/agentbridge) |
-| `shadi_a2a` | agentbridge |
-| `shadi_mas` | agentbridge |
-| `agent_transport_slim` | agentbridge |
+| Was | Is now | Repository |
+| --- | --- | --- |
+| `agntcy-shadi-agent-secrets` | `agntcy-polis-secrets` | polis |
+| `agntcy-shadi-identity` | `agntcy-polis-identity` | polis |
+| `agntcy-shadi-credential` | `agntcy-polis-credential` | polis |
+| `agntcy-shadi-telemetry` | `agntcy-polis-telemetry` | polis |
+| `agntcy-shadi-a2a` | `agntcy-agentbridge-a2a` | agentbridge |
+| `agntcy-shadi-mas` | `agntcy-agentbridge-mas` | agentbridge |
+| `agntcy-shadi-agent-transport-slim` | `agntcy-agentbridge-transport-slim` | agentbridge |
 
-The versions already released under their old names keep resolving, so
+`agntcy-agentbridge` and `agntcy-agentbridge-cli` kept their names and moved
+repository. The old names keep resolving at the versions already released, so
 nothing depending on them has to move.
 
 ## Documentation

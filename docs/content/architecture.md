@@ -100,8 +100,9 @@ The system can be read as four presentation layers:
 - **Output model**: 32-byte Ed25519 seed -> local agent keypair -> `did:key` DID document.
 - **Provenance binding**: Optional `{prefix}/{agent}/human_did` binding allows
   explicit linkage from derived agent identity back to a stored human DID.
-- **Verification command**: `verify-agent-identity` recomputes derived key + DID
-  and compares with stored values; can also enforce human DID binding checks.
+- **Verification command**: `polisctl verify-agent-identity` recomputes derived
+  key + DID and compares with stored values; can also enforce human DID binding
+  checks.
 
 ### Sandbox layer
 
@@ -145,20 +146,22 @@ delivery, and the prompt-injection boundary, see
 
     **Secrets layer**
 
-    - `crates/agent_secrets/src/lib.rs`: `SecretStore` trait, errors, and default store.
-    - `crates/agent_secrets/src/agent.rs`: `AgentSecretAccess` gates reads/writes on verification.
-    - `crates/agent_secrets/src/memory.rs`: `SecretBytes` zeroization wrapper.
-    - `crates/agent_secrets/src/platform`: platform keychain backends.
-    - `crates/agent_secrets/src/platform/macos.rs`: Keychain storage + key registry for listing.
-    - `crates/agent_secrets/src/platform/linux.rs`: encrypted keyring file storage (SQLCipher).
-    - `crates/agent_secrets/src/platform/onepassword.rs`: 1Password backend via `op` CLI.
-    - `crates/shadictl/src/identity_command.rs`: OpenPGP/GPG ingestion and DID derivation commands.
+    `shadictl` takes this from the published `agntcy-polis-secrets`; the
+    sources live in [polis](https://github.com/agntcy/polis).
+
+    - `crates/polis_secrets/src/lib.rs`: `SecretStore` trait, errors, and default store.
+    - `crates/polis_secrets/src/agent.rs`: `AgentSecretAccess` gates reads/writes on verification.
+    - `crates/polis_secrets/src/memory.rs`: `SecretBytes` zeroization wrapper.
+    - `crates/polis_secrets/src/platform`: platform keychain backends.
+    - `crates/polis_secrets/src/platform/macos.rs`: Keychain storage + key registry for listing.
+    - `crates/polis_secrets/src/platform/linux.rs`: encrypted keyring file storage (SQLCipher).
+    - `crates/polis_secrets/src/platform/onepassword.rs`: 1Password backend via `op` CLI.
     - `crates/shadictl/src/secrets_command.rs`: secret store list/get helpers.
 
     **Identity derivation**
 
-    - `crates/shadictl/src/identity_command.rs`: `derive-agent-did`, `derive-agent-identity`,
-      `verify-agent-identity`, and derivation helpers, delegating to `shadi_identity::AgentIdentity::derive`.
+    Identity left with polis. `polisctl` derives and verifies agent DIDs;
+    `shadictl` no longer has an `identity` command.
 
     **Sandbox layer**
 

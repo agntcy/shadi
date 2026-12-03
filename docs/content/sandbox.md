@@ -296,8 +296,7 @@ but the nested repo entry will still show the change through its own
 cargo run -p agntcy-shadi-cli -- \
   put-key --key human/gpg --in /path/to/human-secret.asc
 
-cargo run -p agntcy-shadi-cli -- \
-  derive-agent-did --secret human/gpg --name agent-a --prefix agents
+polisctl derive-agent-did --secret human/gpg --name agent-a --prefix agents
 ```
 
 ## Secret delivery modes
