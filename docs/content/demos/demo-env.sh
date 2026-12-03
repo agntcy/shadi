@@ -1,10 +1,10 @@
-# Shared environment for the DID agent-group demo (docs/content/demos/did-agent-group.md).
+# Shared environment for the demos in this directory.
 # Source this in EVERY terminal:  source docs/content/demos/demo-env.sh
 #
 # Member DIDs below are HKDF-derived from SLIM_HUMAN_SEED (salt
 # "shadi-agent-derive") with the agent names avatar / claude-code / codex /
 # copilot / cursor-agent / goose, so they are deterministic for this seed.
-# Change the seed and they all change — re-derive with `/slim whoami` per
+# Change the seed and they all change — re-derive with `agentbridge slim whoami` per
 # agent (see the doc).
 
 export SHADI_SLIM_AUTH=did                         # select DID-JWT admission

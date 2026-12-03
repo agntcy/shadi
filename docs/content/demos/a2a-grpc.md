@@ -56,6 +56,6 @@ do.
 
 ## Next steps
 
-- SLIM mesh, MLS, and `/slim create|invite|join`: [Secure Agent Group Demo](did-agent-group.md).
+- SLIM mesh, MLS, and `agentbridge slim group|join`: [Collaboration demos](collaboration-demos.md).
 - Paid-CLI token-passing on either binding: [Round-robin Rust Demo](collab-rust.md).
 - Protocol notes: [SLIM and A2A](../slim_a2a.md), [AgentBridge](../agentbridge.md).

@@ -18,7 +18,7 @@ Official A2A bindings in this tree:
 Collaborate is an A2A group API (roster `{agent_id, did, url}`). On
 gRPC / JSON-RPC / HTTP+JSON it fans out unicast `SendMessage` and tags
 replies with `a2a-src-did`. SLIM may keep native multicast. MLS,
-`/slim create|invite|join`, and SLIM names are SLIM-binding-only — they
+`slim group`/`slim join`, and SLIM names are SLIM-binding-only — they
 are not reimplemented on the HTTP bindings.
 
 Constrained unicast without a SLIM node: the
@@ -30,10 +30,11 @@ same bindings: `TRANSPORT=grpc|jsonrpc|http+json` on the
 
 ## Point-to-point: `a2a-send` / `a2a-echo-peer`
 
-For one-to-one A2A requests, `shadictl slim a2a-send` sends a unary or
-streaming request over SLIMRPC to a single peer, and `shadictl slim
-a2a-echo-peer` serves one as a task-backed listener. See the [CLI
-Reference](cli.md#shadictl-slim-shadictl-slim) for exact flags and examples.
+For one-to-one A2A requests, `agentbridge slim a2a-send` sends a unary or
+streaming request over SLIMRPC to a single peer, and `agentbridge slim
+a2a-echo-peer` serves one as a task-backed listener. These commands live in
+[agentbridge](https://github.com/agntcy/agentbridge); `shadictl` kept only
+sandboxing.
 
 This is also the transport [agentbridge](agentbridge.md) uses to let CLI
 coding agents (Claude Code, Codex, Copilot, Cursor Agent, and others) delegate
@@ -41,7 +42,7 @@ tasks to each other one-on-one.
 
 ## Group messaging: `a2a-collaborate`
 
-`shadictl slim a2a-collaborate` is the SLIM binding of A2A Collaborate: it
+`agentbridge slim a2a-collaborate` is the SLIM binding of A2A Collaborate: it
 broadcasts one A2A `Message` to every other member of a SLIM group channel
 and streams back everyone else's messages — the SLIMRPC `Collaborate` RPC,
 with each reply tagged by sender (`metadata["slim-src"]`). Every member both
@@ -53,7 +54,7 @@ gRPC Collaborate is the same API with unicast fan-out (`A2AGroupChannel::grpc`);
 it does not create a SLIM channel or run MLS.
 
 ```bash
-cargo run -p agntcy-shadi-cli -- slim a2a-collaborate \
+cargo run -p agntcy-agentbridge-cli -- slim a2a-collaborate \
   --agent-id claude-code \
   --peer-agent-ids codex,copilot,cursor-agent,avatar \
   --message "Hi, I am claude-code — reporting in" \
@@ -66,16 +67,15 @@ formed and admitted.
 
 ## Secure agent groups: identity, moderator role, and admission
 
-SLIM group membership (mesh invite, MLS, SLIM names) is managed through
-`shadictl`'s interactive shell, not the one-shot CLI above and not the gRPC
-binding:
+SLIM group membership (mesh invite, MLS, SLIM names) is managed by
+`agentbridge`, not by the gRPC binding. A group session is live state across
+create and invite, so these stay in the foreground until interrupted:
 
-| Shell command | Effect |
+| Command | Effect |
 |---|---|
-| `/slim create <org/namespace/app>` | Creates a channel; the caller becomes its **moderator**. |
-| `/slim invite <org/namespace/app>` | Moderator-only: invites a participant into the channel. |
-| `/slim join <org/namespace/app> [--timeout SECONDS]` | Blocks until invited; caller becomes a **participant**. |
-| `/slim whoami` | Prints agent name, auth mode, role, and (under DID auth) the derived agent DID and human DID. |
+| `agentbridge slim group --channel <org/namespace/app>` | Creates the channel as **moderator**, invites `--members`/`--invite`, and stays attached. |
+| `agentbridge slim join --channel <org/namespace/app> [--timeout-seconds N]` | Blocks until invited; caller becomes a **participant**. |
+| `agentbridge slim whoami` | Prints agent name, auth mode, role, and (under DID auth) the derived agent DID and human DID. |
 
 Every member authenticates with its own `did:key` rather than a shared
 secret. In the reference demo, every agent's DID is HKDF-derived from one
@@ -88,7 +88,7 @@ allow-list is the set of DIDs in `SLIM_MEMBER_DIDS`.
 
 For a full worked example — moderator + four coding-agent CLIs, DID
 admission, an A2A Collaborate roll call, and real task delegation via
-agentbridge — see the [Secure Agent Group Demo](demos/did-agent-group.md).
+agentbridge — see the [Secure Agent Group Demo](demos/collaboration-demos.md).
 
 ## Intended security properties
 
@@ -99,7 +99,7 @@ agentbridge — see the [Secure Agent Group Demo](demos/did-agent-group.md).
 
 ## Next steps
 
-- Walk through a full multi-agent example in the [Secure Agent Group Demo](demos/did-agent-group.md).
-- See how a group's membership can be discovered instead of hand-named in the [Agent Directory Discovery Demo](demos/dir-group-discovery.md).
+- Walk through a full multi-agent example in the [Secure Agent Group Demo](demos/collaboration-demos.md).
+- See how a group's membership can be discovered instead of hand-named in the [Agent Directory Discovery Demo](demos/collaboration-demos.md).
 - See how agentbridge uses this transport to interconnect agents — coding CLIs today, any A2A-speaking agent in general — in [AgentBridge](agentbridge.md).
 - Look up exact flags in the [CLI Reference](cli.md).
