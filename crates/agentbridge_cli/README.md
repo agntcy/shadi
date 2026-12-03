@@ -232,7 +232,7 @@ Default `--pattern development` is CONVERGE on `DevelopmentEngine` until a
 winning code artifact is produced. `--pattern preference|cascade|resource`
 uses the scalar paper CONVERGE driver. `--assembly` asks the team to model
 the problem first and infer the class. The group protocol is documented in
-[ASSEMBLY and CONVERGE](../../docs/content/assembly-converge.md).
+[ASSEMBLY and CONVERGE](https://github.com/agntcy/agentbridge/blob/main/docs/content/assembly-converge.md).
 
 ```bash
 # Local agents (in-process subprocess adapters)
@@ -309,7 +309,7 @@ stdout:  {"ok":true,"data":"fn parse(...) { ... }"}
 > ⚠️ **Security:** `register`, `delegate`, and `coordinate` (for `slim:` agent
 > specs) authenticate to the SLIM mesh via DID/keys only — set
 > `SHADI_SLIM_AUTH=did`, `SLIM_HUMAN_SEED`, and `SLIM_MEMBER_DIDS` (see
-> [`docs/content/demos/demo-env.sh`](../../docs/content/demos/demo-env.sh)). Shared secrets are
+> [`demos/demo-env.sh`](https://github.com/agntcy/agentbridge/blob/main/docs/content/demos/demo-env.sh)). Shared secrets are
 > not supported: a `register` listener forwards incoming A2A tasks to the local
 > CLI tool, so admission must be cryptographic, not a symmetric secret compiled
 > into every demo script.
@@ -331,7 +331,7 @@ See [scripts/agentbridge_shell*.sh](../../scripts/) (DID admission, sandbox,
 `list --local`), the one-command walkthrough in
 [docs/content/demos/collaboration-demos.md](../../docs/content/demos/collaboration-demos.md),
 or the two-lines-per-turn coding loop in
-[docs/content/demos/collab-rust.md](../../docs/content/demos/collab-rust.md).
+[the round-robin Rust demo](https://github.com/agntcy/agentbridge/blob/main/docs/content/demos/collab-rust.md).
 A harness should load
 [skills/agentbridge](../../skills/agentbridge/SKILL.md) and call these
 commands rather than a new per-CLI adapter.

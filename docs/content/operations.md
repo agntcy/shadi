@@ -56,7 +56,7 @@ Start from the symptom, then jump to the right page:
 
 - Sandbox launch or path access issue: [Sandbox and Policies](sandbox.md)
 - Git-backed sandbox snapshot or working-tree audit issue: [Sandbox and Policies](sandbox.md) and [CLI Reference](cli.md)
-- Transport or SLIM handshake issue: [SLIM and A2A](slim_a2a.md)
+- Transport or SLIM handshake issue: [SLIM and A2A](https://github.com/agntcy/agentbridge/blob/main/docs/content/slim_a2a.md)
 - Identity, DID, or secret access issue: [API Guide](api_integration.md) and [CLI Reference](cli.md)
 
 ## Operational References

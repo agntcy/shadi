@@ -353,202 +353,25 @@ untracked inventory. By default artifacts are written to
     repo unchanged while still appearing as `head_changed: true` and
     `overall_changed: true` on that nested repo entry.
 
-### Key, DID, and identity provenance
+### Identity and credentials moved
 
-#### Cryptographic derivation model
+Deriving an agent key, naming it as a `did:key`, and issuing, holding or
+checking a credential are `polisctl`'s now, not `shadictl`'s — they moved with
+the identity crates in [#648](https://github.com/agntcy/shadi/issues/648).
 
-Agent identities are deterministically derived from human identity material using
-an HKDF-based pipeline:
+| Was | Now |
+| --- | --- |
+| `shadictl did-from-gpg` | `polisctl did-from-gpg` |
+| `shadictl did-from-github` | `polisctl did-from-github` |
+| `shadictl did-from-ssh` | `polisctl did-from-ssh` |
+| `shadictl derive-agent-did` | `polisctl derive-agent-did` |
+| `shadictl derive-agent-identity` | `polisctl derive-agent-identity` |
+| `shadictl verify-agent-identity` | `polisctl verify-agent-identity` |
+| `shadictl credential …` | `polisctl credential …` |
 
-- KDF: `HKDF-SHA256`
-- Salt: `"shadi-agent-derive"`
-- Input keying material (IKM): bytes from the selected human identity source
-  (`gpg` secret material or `seed` bytes)
-- Info: `agent_name` bytes
-- Output key bytes: 32-byte Ed25519 private key seed
-
-The derived Ed25519 public key is converted into a `did:key` DID document.
-This is the same derivation path used by `derive-agent-did` and
-`derive-agent-identity`.
-
-Create a DID document from an OpenPGP public key file:
-
-```bash
-cargo run -p agntcy-shadi-cli -- \
-  did-from-gpg \
-  --in /path/to/human-public.asc \
-  --out human.did.json
-```
-
-Fetch an OpenPGP key from GitHub and create a DID document:
-
-```bash
-cargo run -p agntcy-shadi-cli -- \
-  did-from-github \
-  --user octocat \
-  --out github.did.json
-```
-
-### SSH Ed25519 identities
-
-An Ed25519 SSH key encodes the same primitive as `did:key`, so it can root a
-human identity and every agent derived from it. Use it when the account has no
-Ed25519 *GPG* key — `did-from-github` defaults to `--key-type gpg`, which fails
-with `no Ed25519 public key found in OpenPGP certificate` if the GPG key is RSA.
-
-`--key-type ssh` reads `github.com/<user>.keys`, which needs **no token** and is
-publicly readable, so anyone can check a human DID against the account claiming
-it:
-
-```bash
-cargo run -p agntcy-shadi-cli -- \
-  did-from-github \
-  --user octocat \
-  --key-type ssh \
-  --out github.did.json
-```
-
-`did-from-ssh` does the same from a local key. The input may be a public
-`ssh-ed25519 AAAA...` line or an OpenSSH private key — which one is detected from
-the content, and both halves of a key yield the same DID:
-
-```bash
-cargo run -p agntcy-shadi-cli -- \
-  did-from-ssh \
-  --in ~/.ssh/id_ed25519.pub \
-  --out human.did.json
-```
-
-Agents derive from the private key's 32-byte Ed25519 seed, so a human and its
-agents share one real key:
-
-```bash
-cargo run -p agntcy-shadi-cli -- \
-  derive-agent-identity \
-  --source ssh \
-  --in ~/.ssh/id_ed25519 \
-  --name claude-code \
-  --name codex
-```
-
-The key may also come from the secret store (`--human-secret <ref>`), which is
-how a 1Password- or keychain-held key is used — see
-[1Password backend](security.md#1password-backend).
-
-For an encrypted key, supply the passphrase through the secret store
-(`--ssh-passphrase-secret <ref>`) or `SHADI_SSH_PASSPHRASE`. It is deliberately
-not a command-line argument, which would be visible to anyone running `ps`.
-Adding or changing a passphrase does not change the derived DIDs: derivation uses
-the key's seed, not the encoded file.
-
-Only `ssh-ed25519` works. Hardware-backed `sk-ssh-ed25519` keys expose no private
-key, so they cannot root a derivation.
-
-Store an OpenPGP secret key in the SHADI secret store:
-
-```bash
-cargo run -p agntcy-shadi-cli -- \
-  put-key \
-  --key human/gpg \
-  --in /path/to/human-secret.asc
-```
-
-`get-secret --key <key>` reads a secret back. It prints to a pipe or file, but
-to a terminal only with `--reveal`, and it refuses to run inside a SHADI
-sandbox, so a confined agent cannot read raw secrets through it.
-
-Derive an agent DID and keypair from a human OpenPGP secret key:
-
-```bash
-cargo run -p agntcy-shadi-cli -- \
-  derive-agent-did \
-  --secret human/gpg \
-  --name agent-a \
-  --prefix agents \
-  --out agent-a.did.json
-```
-
-Automate identity creation for one or more agents from a human identity source
-(`gpg` or generic `seed`) using the same deterministic local-key to `did:key`
-derivation pipeline:
-
-```bash
-cargo run -p agntcy-shadi-cli -- \
-  derive-agent-identity \
-  --source gpg \
-  --human-secret human/gpg \
-  --name agent-a \
-  --name agent-b \
-  --prefix agents \
-  --out-dir ./agent-dids
-```
-
-Add `--no-store` to write only the DID documents to `--out-dir` and leave the
-secret store untouched, for throwaway identities such as a test's.
-
-For identities that are neither GPG nor SSH, store source material in SHADI and
-use `--source seed`:
-
-```bash
-cargo run -p agntcy-shadi-cli -- \
-  derive-agent-identity \
-  --source seed \
-  --human-secret human/seed \
-  --name agent-c \
-  --prefix agents
-```
-
-If you already store the human DID, bind derived identities to it:
-
-```bash
-cargo run -p agntcy-shadi-cli -- \
-  derive-agent-identity \
-  --source gpg \
-  --human-secret human/gpg \
-  --human-did-key humans/alice/did \
-  --name agent-a \
-  --prefix agents
-```
-
-Verify that a stored agent identity belongs to a human source by recomputing
-the key and DID from the same derivation pipeline:
-
-```bash
-cargo run -p agntcy-shadi-cli -- \
-  verify-agent-identity \
-  --source gpg \
-  --human-secret human/gpg \
-  --name agent-a \
-  --prefix agents
-```
-
-Require verification of stored human binding:
-
-```bash
-cargo run -p agntcy-shadi-cli -- \
-  verify-agent-identity \
-  --source gpg \
-  --human-secret human/gpg \
-  --name agent-a \
-  --prefix agents \
-  --human-did-key humans/alice/did \
-  --require-human-binding
-```
-
-Avoid printing secret values. Use `--list-keychain` for inventory and pass key
-names to commands that resolve secrets inside SHADI.
-
-### Key storage layout
-
-`derive-agent-did` writes the following entries under the prefix:
-
-- `{prefix}/{agent}/private` (base64-encoded Ed25519 private key)
-- `{prefix}/{agent}/public` (base64-encoded Ed25519 public key)
-- `{prefix}/{agent}/did` (DID string)
-- `{prefix}/{agent}/diddoc` (DID document JSON)
-
-`derive-agent-identity` writes the same entries for each `--name` and also
-stores `{prefix}/{agent}/human_did` when `--human-did-key` is provided.
+See [polis](https://github.com/agntcy/polis) for the full reference.
+`shadictl put-key` stays here: it stores a key in the SHADI secret store
+without deriving one.
 
 ## shadictl memory (`shadictl memory`)
 
@@ -621,5 +444,5 @@ cargo run -p agntcy-shadi-cli -- memory delete \
 
 - Walk through a full example in [Sandbox and Policies](sandbox.md) or the [Secure Agent Group Demo](demos/collaboration-demos.md).
 - Try the discovery-driven equivalent in the [Agent Directory Discovery Demo](demos/collaboration-demos.md).
-- Coordination runtime: [SHADI MAS](shadi-mas.md). `agentbridge coordinate --assembly` and `--pattern` are in [ASSEMBLY and CONVERGE](assembly-converge.md#cli).
+- Coordination runtime and the `agentbridge` CLI: [agentbridge](https://github.com/agntcy/agentbridge).
 - See the underlying security model in [Security Notes](security.md).

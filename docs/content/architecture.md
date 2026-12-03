@@ -39,8 +39,6 @@ flowchart TB
     Delivery[Trusted secret delivery]
     Enforcement[OS sandbox enforcement]
     Memory[Encrypted local memory]
-    Transport[Secure agent transport]
-    Coordination[SHADI MAS coordination]
   end
 
   subgraph Workloads[Protected workloads]
@@ -75,7 +73,8 @@ flowchart TB
 The system can be read as four presentation layers:
 
 - **Experience and control**: operators, policies, profiles, and `shadictl` define the launch contract before a process starts.
-- **Secure runtime**: identity, secret control, trusted delivery, sandboxing, transport, encrypted memory, and SHADI MAS coordination enforce that contract during execution.
+- **Secure runtime**: secret control, trusted delivery, sandboxing and
+  encrypted memory enforce that contract during execution.
 - **Protected workloads**: agents, tools, and automations run inside the approved runtime boundary.
 - **External systems**: workloads connect to GitHub, model providers, and SLIM/A2A peers only after policy and trust checks are in place.
 
@@ -120,39 +119,16 @@ The system can be read as four presentation layers:
 - **Key management**: Encryption keys live in SHADI secrets (keychain backed).
 - **Agent usage**: workloads running on SHADI can persist local state in the encrypted store.
 
-### Transport layer
+### Transport and coordination
 
-- **Identity**: `shadi_identity` authenticates every SLIM peer with a per-agent
-  DID-JWT (`SHADI_SLIM_AUTH=did`) instead of a shared secret; group admission
-  is checked against an explicit DID allow-list.
-- **SLIM/A2A**: point-to-point and moderator/participant group sessions
-  additionally enable MLS session encryption for confidentiality and
-  integrity between agents (`agent_transport_slim`, `agentbridge slim group`
-  and `slim join`).
-- **Verified sessions**: Messages are only sent/received after DID/VC checks.
+Not here. Reaching an agent on another host, group sessions with MLS, and the
+epoch-disciplined coordination runtime are
+[agentbridge](https://github.com/agntcy/agentbridge)'s, and the DID identity
+they authenticate with is [polis](https://github.com/agntcy/polis)'s.
 
-### Coordination layer (SHADI MAS)
-
-- **Runtime**: `shadi_mas` is the epoch-disciplined coordination crate.
-  `MasRuntime<E>` applies `SemanticEvent` values to a
-  `CoordinationEngine` and records history.
-- **Group phases**: ASSEMBLY infers a class; CONVERGE applies that
-  class’s update. The protocol is not limited to numbers.
-- **Engines**: `DevelopmentEngine` (code artifact), plus the paper
-  examples `PreferenceEngine`, `CascadeEngine`, and `ResourceEngine`.
-  `Unmapped` has no solver.
-
-See [SHADI MAS](shadi-mas.md) for the event loop, adapters, and file
-map, and [ASSEMBLY and CONVERGE](assembly-converge.md) for the protocol.
-
-??? note "Code map (SHADI MAS)"
-
-    - `crates/shadi_mas/src/runtime.rs`: `CoordinationEngine`, `MasRuntime`.
-    - `crates/shadi_mas/src/types.rs`: `PatternKind`, `SemanticEvent`, outcomes.
-    - `crates/shadi_mas/src/assembly.rs`: `AssemblySession`.
-    - `crates/shadi_mas/src/engines/`: class engines and `ConvergeController`.
-    - `crates/shadi_mas/src/adapters.rs`: Messaging / Task / Tool traits.
-    - `crates/shadi_mas/src/experiments/`: recording adapters, `LiveA2ATaskAdapter`.
+SHADI's part is confinement: a listener that exposes a local tool refuses to
+start unless the kernel already blocks its network, and `shadictl --net-block`
+is one way to satisfy that.
 
 ### Secret delivery and policy framework
 
@@ -196,17 +172,6 @@ delivery, and the prompt-injection boundary, see
     - `crates/shadi_memory/src/lib.rs`: SQLCipher store and query helpers.
     - `crates/shadictl/src/memory_command.rs`: `shadictl memory` helper.
 
-    **Transport layer**
-
-    - `crates/agent_transport_slim/src/lib.rs`: transport adapter, verifier gating, and native SLIM session bootstrap.
-    - `crates/agent_transport_slim/src/bin/slim-stdio-bridge.rs`: standalone stdio bridge helper; the same bridge engine is now used directly by shadictl for in-sandbox SLIM sessions.
-
-    **Coordination layer (SHADI MAS)**
-
-    - `crates/shadi_mas/src/runtime.rs`: `CoordinationEngine`, `MasRuntime`.
-    - `crates/shadi_mas/src/types.rs`: `PatternKind`, `SemanticEvent`, outcomes.
-    - `crates/shadi_mas/src/engines/`: class engines and `ConvergeController`.
-
     **Secret delivery and policy framework**
 
     - `crates/shadictl/src/trusted_secret_delivery.rs`: secret resolution, exact-program matching, broker lifecycle, and delegated child verification.
@@ -229,5 +194,4 @@ The CLI combines profile defaults, policy file settings, and explicit flags:
 - Review the full threat model, secret-delivery rationale, and residual risks in [Security Notes](security.md).
 - Put this into practice with [Sandbox and Policies](sandbox.md) and the [CLI Reference](cli.md).
 - Integrate into an agent or app via the [API Guide](api_integration.md).
-- See the coordination runtime in [SHADI MAS](shadi-mas.md) and the group protocol in [ASSEMBLY and CONVERGE](assembly-converge.md).
-- See the general-purpose A2A agent interconnect in [AgentBridge](agentbridge.md).
+- See the coordination runtime and the A2A interconnect in [agentbridge](https://github.com/agntcy/agentbridge).
