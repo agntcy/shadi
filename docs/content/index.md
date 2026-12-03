@@ -68,16 +68,6 @@ hide:
   <div class="shadi-features">
     <div class="shadi-feature-card">
       <div class="shadi-feature-card__art">
-        <img src="assets/shadi-why-icons/identity.svg" alt="" width="22" height="22" loading="lazy" />
-      </div>
-      <p class="shadi-feature-card__title">Verified Identity</p>
-      <p class="shadi-feature-card__text">
-        Deterministic human-to-agent derivation with provenance checks, so every session is
-        traceable back to a real, authorized principal.
-      </p>
-    </div>
-    <div class="shadi-feature-card">
-      <div class="shadi-feature-card__art">
         <img src="assets/shadi-why-icons/secrets.svg" alt="" width="22" height="22" loading="lazy" />
       </div>
       <p class="shadi-feature-card__title">Secrets Gate</p>
