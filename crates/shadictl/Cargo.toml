@@ -13,32 +13,14 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4.6", features = ["derive", "env"] }
-a2a = { package = "a2a-lf", version = "0.4.3" }
-a2a-client = { package = "a2a-client-lf", version = "0.3.0" }
-a2a-server = { package = "a2a-server-lf", version = "0.6.0" }
-async-trait = "0.1"
-futures = "0.3"
 shadi_sandbox = { package = "agntcy-shadi-sandbox", version = "0.4.0", path = "../shadi_sandbox" }
-agent_transport_slim = { package = "agntcy-shadi-agent-transport-slim", version = "0.6.0", path = "../agent_transport_slim" }
 agent_secrets = { package = "agntcy-shadi-agent-secrets", version = "0.5.0", path = "../agent_secrets", features = ["onepassword"] }
-shadi_a2a = { package = "agntcy-shadi-a2a", version = "0.5.0", path = "../shadi_a2a" }
 shadi_memory = { package = "agntcy-shadi-memory", version = "0.3.0", path = "../shadi_memory" }
 shadi_telemetry = { package = "agntcy-shadi-telemetry", version = "0.2.0", path = "../shadi_telemetry" }
 agentbridge = { package = "agntcy-agentbridge", version = "0.6.0", path = "../agentbridge" }
-slim_bindings = { package = "agntcy-slim-bindings", version = "3.5.1" }
-# Not used directly: holds the transitive mls-rs line together. slim-persistence
-# 0.1.1 moved to mls-rs 0.56 in a patch release while slim-mls 0.3.10 is on 0.54,
-# so an unpinned resolve links both (agntcy/shadi#338, agntcy/slim#2142).
-slim_rpc = { package = "agntcy-slim-rpc", version = "3.5.1" }
-slim_config = { package = "agntcy-slim-config", version = "0.18.0" }
-tonic = { version = "0.14" }
-uuid = { version = "1", features = ["v4"] }
-shadi_identity = { package = "agntcy-shadi-identity", version = "0.5.0", path = "../shadi_identity" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-bs58 = "0.5"
 base64 = "0.23"
-hkdf = "0.13"
 sha2 = "0.11"
 tracing = "0.1"
 rustyline = "15"
@@ -48,7 +30,6 @@ unicode-width = "0.2"
 # uses signal-hook below.
 ctrlc = "3.5"
 signal-hook = "0.4"
-tokio = { version = "1", features = ["rt", "sync", "time"] }
 tempfile = "3.27"
 
 [target.'cfg(windows)'.dependencies]

@@ -43,7 +43,6 @@ cargo run -p agntcy-shadi-cli -- [FLAGS] -- [COMMAND]
     - `--git-snapshot-dir DIR`: Write snapshot artifacts under DIR instead of `${SHADI_TMP_DIR:-./.tmp}/git-snapshots`.
     - `--git-snapshot-untracked`: Include an explicit untracked-file inventory in the snapshot artifact.
     - `--watch-policy`: Watch the policy file for changes and hot-reload it (see [Sandbox and Policies](sandbox.md#dynamic-policy-updates)).
-    - `--slim-channel NAME`, `--slim-destination NAME`, `--slim-timeout SECONDS`, `--slim-payload-type TYPE`, `--slim-allow-empty`: Configure the built-in SLIM sandbox-session bridge.
     - `--name NAME`: Human-readable name for this sandbox session; the control socket is created at `$TMPDIR/shadi-ctl-<name>.sock` instead of `$TMPDIR/shadi-ctl-<pid>.sock`, so it can be attached by name (`/attach <name>`). Letters, digits, hyphens, and underscores only.
     - `--record REF`: OASF record reference (CID, `name`, `name:version`, or `name:version@cid`) printed to stderr on session start, linking this run to a published Agent Directory record.
 
