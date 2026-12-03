@@ -59,7 +59,6 @@ a way to pass work to agents that are not on that host.
 - [`shadi_sandbox`](https://agntcy.github.io/shadi/architecture/#sandbox-layer): OS-enforced sandbox policy.
 - [`agent_secrets`](https://agntcy.github.io/shadi/architecture/#secrets-layer): keychain-backed secret storage and verification gates.
 - [`shadi_memory`](https://agntcy.github.io/shadi/architecture/#memory-layer): SQLCipher-backed local memory.
-- [`agent_transport_slim`](https://agntcy.github.io/shadi/architecture/#transport-layer): secure transport and stdio bridge support.
 - [`examples/shadi_demo_bot`](examples/shadi_demo_bot/README.md): a Rust demo bot that exercises the main SHADI features, including SLIM messaging.
 
 ## Install the CLI
@@ -111,7 +110,7 @@ The demo bot runs a compact end-to-end check across secrets, memory, sandboxing,
 
 - Start here: [Getting Started](https://agntcy.github.io/shadi/getting_started/)
 - Agent interconnect: [AgentBridge](https://github.com/agntcy/agentbridge)
-- Token-passing coding demo: [Round-robin Rust](https://agntcy.github.io/shadi/demos/collab-rust/)
+- Token-passing coding demo: [Round-robin Rust](https://agntcy.github.io/agentbridge/demos/collab-rust/)
 - System model: [Architecture](https://agntcy.github.io/shadi/architecture/)
 - Security model: [Security Notes](https://agntcy.github.io/shadi/security/)
 - CLI reference: [CLI Reference](https://agntcy.github.io/shadi/cli/)
