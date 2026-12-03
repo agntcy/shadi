@@ -17,10 +17,14 @@ or sandbox — only what runs here.
 Reaching agents on *other* hosts is
 [AgentBridge](https://github.com/agntcy/agentbridge)'s job, and it is its own
 project now. This repository still builds and publishes the pre-split
-`agntcy-agentbridge` and `agntcy-agentbridge-cli` crates, and the `agentbridge`
-Homebrew formula and WinGet manifest below still come from here — until
-[#650](https://github.com/agntcy/shadi/issues/650) retires them. New work on
-the interconnect happens in that repository, under `agntcy-agentbridge-*`.
+`agntcy-agentbridge` and `agntcy-agentbridge-cli` crates until
+[#650](https://github.com/agntcy/shadi/issues/650) retires them, and still
+produces the `agentbridge` archives, Homebrew formula and WinGet manifest until
+[agntcy/agentbridge#42](https://github.com/agntcy/agentbridge/issues/42) moves
+them. How to install that CLI is documented in
+[its own repository](https://github.com/agntcy/agentbridge); this page covers
+`shadictl` only. New work on the interconnect happens there, under
+`agntcy-agentbridge-*`.
 
 ## Being split into three
 
@@ -78,30 +82,29 @@ curl -fsSL https://agntcy.github.io/shadi/install.sh | bash
 For pinned versions, custom install paths, and installer environment overrides,
 see [Install the CLI](https://agntcy.github.io/shadi/install/).
 
-On macOS, you can install the latest released `shadictl` or `agentbridge`
-formula with Homebrew:
+On macOS, install the latest released `shadictl` formula with Homebrew:
 
 ```bash
 brew tap agntcy/shadi https://github.com/agntcy/shadi
 brew install agntcy/shadi/shadictl
-brew install agntcy/shadi/agentbridge
 ```
 
 On Windows, once the matching WinGet manifest has landed in the default source,
-you can install or upgrade either CLI with:
+install or upgrade with:
 
 ```powershell
 winget install --id AGNTCY.shadictl -e
-winget install --id AGNTCY.agentbridge -e
 winget upgrade --id AGNTCY.shadictl -e
-winget upgrade --id AGNTCY.agentbridge -e
 ```
 
-Each Homebrew formula builds from its own published release tag
-(`agntcy-shadi-cli` for `shadictl`, `agntcy-agentbridge-cli` for `agentbridge`).
-Both releases also include prebuilt archives for Linux (`x86_64` and
-`aarch64`), macOS (`arm64` and `x86_64`), and Windows (`x86_64`).
-For unreleased changes or any other host, use the source build flow below.
+The formula builds from the published `agntcy-shadi-cli` release tag, which also
+carries prebuilt archives for Linux (`x86_64` and `aarch64`), macOS (`arm64` and
+`x86_64`), and Windows (`x86_64`). For unreleased changes or any other host, use
+the source build flow below.
+
+Installing the `agentbridge` CLI is documented in
+[agentbridge](https://github.com/agntcy/agentbridge). Its archives, formula and
+WinGet manifest are still built here for now, as noted above.
 
 ## Quick Start
 
