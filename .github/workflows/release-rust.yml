@@ -53,8 +53,13 @@ jobs:
       - name: Verify crate packaging
         # cargo dry-run validates packaging (Cargo.toml metadata, build, etc.)
         # without publishing; it warns (doesn't fail) if the version already
-        # shipped, so this is safe to run on every push.
-        run: cargo publish --dry-run -p agntcy-shadi-agent-secrets
+        # shipped, so this is safe to run on every push. These two are the only
+        # crates with no workspace dependencies; agntcy-shadi-cli cannot be
+        # dry-run here, because packaging strips its path deps and the bumped
+        # versions are not on the registry until this job publishes them.
+        run: |
+          cargo publish --dry-run -p agntcy-shadi-memory
+          cargo publish --dry-run -p agntcy-shadi-sandbox
 
       - name: Run release-plz publish
         id: release-plz
