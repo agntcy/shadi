@@ -89,7 +89,7 @@ your listeners.
 ## What this shows
 
 - **Token-passing collaboration** — the same listeners as the
-  [DID agent-group demo](did-agent-group.md), plus **goose**. `avatar`
+  [DID agent-group demo](collaboration-demos.md), plus **goose**. `avatar`
   starts hop 1; each agent chooses who codes next. A missing or invalid
   `NEXT` falls back to the next name in the list. `MAX_CYCLES` (default 8)
   caps hops at `MAX_CYCLES × N` (N is the agent count). Narrow the set
@@ -176,7 +176,7 @@ peer choices vary on every live run.
 ## Next steps
 
 - The identity and roll-call that precede this loop:
-  [Secure Agent Group Demo](did-agent-group.md).
+  [Secure Agent Group Demo](collaboration-demos.md).
 - Autonomous propose/vote (no two-line cap): `agentbridge coordinate`.
 - Flags: [CLI Reference](../cli.md), [AgentBridge](../agentbridge.md).
 - Call the same CLI from inside a harness (no new Rust): the

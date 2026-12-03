@@ -2,36 +2,11 @@
 
 ## Quickstart
 
-Start the SLIM message bus:
-
-```bash
-./scripts/launch_slim.sh
-```
-
-Start a local native SLIM shell demo on macOS:
-
-```bash
-./scripts/demo_slim_shell.sh
-```
-
-Print the manual demo commands without opening Terminal windows:
-
-```bash
-./scripts/demo_slim_shell.sh --print-only
-```
-
-Run the ignored live smoke test that exercises create/invite/join against local
-mTLS assets and secret access:
-
-```bash
-./scripts/demo_slim_shell.sh --smoke-test
-```
-
-On Windows PowerShell:
-
-```powershell
-.\scripts\launch_slim.ps1
-```
+The SLIM node and the group demos moved to
+[agentbridge](https://github.com/agntcy/agentbridge) when `shadictl` became
+sandboxing-only ([#649](https://github.com/agntcy/shadi/issues/649)) — start a
+node with `agentbridge slim start-node` there. What remains here are the
+coverage and packaging helpers, plus the shared environment below.
 
 ## Environment variables
 
@@ -50,24 +25,6 @@ These scripts default to local paths and can be overridden per terminal.
 
 ### SLIM node
 - SLIM_ENDPOINT: Host:port for the node (default: 127.0.0.1:47357).
-
-## Example per-terminal env
-
-Terminal 1 (SLIM):
-
-```bash
-export SHADI_TMP_DIR="./.tmp"
-export SLIM_ENDPOINT="127.0.0.1:47357"
-./scripts/launch_slim.sh
-```
-
-Windows PowerShell:
-
-```powershell
-$env:SHADI_TMP_DIR = "./.tmp"
-$env:SLIM_ENDPOINT = "127.0.0.1:47357"
-.\scripts\launch_slim.ps1
-```
 
 ## Using 1Password as the secret backend
 

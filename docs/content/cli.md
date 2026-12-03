@@ -1,10 +1,11 @@
 # CLI Reference
 
 This page documents the command-line tools shipped with SHADI. `shadictl`
-(binary name `shadi`) covers three distinct surfaces, each its own section
-below: sandboxed execution + secrets + identity ([`shadictl`](#shadictl-shadi)),
-encrypted memory ([`shadictl memory`](#shadictl-memory-shadictl-memory)), and
-native SLIM/A2A helpers ([`shadictl slim`](#shadictl-slim-shadictl-slim)).
+(binary name `shadi`) covers two distinct surfaces, each its own section
+below: sandboxed execution + secrets + identity ([`shadictl`](#shadictl-shadi))
+and encrypted memory ([`shadictl memory`](#shadictl-memory-shadictl-memory)).
+The native SLIM/A2A helpers moved to the `agentbridge` CLI — see
+[Collaboration demos](demos/collaboration-demos.md).
 
 Rust applications can embed the same secrets, memory, and sandbox layers
 directly — see [API Guide → Rust API](api_integration.md#rust-api).
@@ -617,141 +618,9 @@ cargo run -p agntcy-shadi-cli -- memory delete \
   --scope app --entry-key state
 ```
 
-## shadictl slim (`shadictl slim`)
-
-`shadictl slim` exposes native SLIM helpers and an A2A-over-SLIMRPC demo surface.
-
-The A2A commands are backed by `shadi_a2a`, which wraps the official
-`a2aproject/a2a-rs` SDK and keeps SHADI's outbound verifier gate in front of
-the transport.
-
-The A2A commands reuse the same SLIM mTLS assets as the rest of the native SLIM path:
-
-- Client certs from `SLIM_TLS_CERT` and `SLIM_TLS_KEY`, or the default `.tmp/shadi-slim-mtls/client[-$SHADI_AGENT_ID].crt|key` lookup.
-- Server certs from the default `.tmp/shadi-slim-mtls/server.crt|server.key|ca.crt` when `--start-local-node` is used.
-- Shared secret from `SLIM_SHARED_SECRET`, or from the SHADI secret store key `secops/slim_shared_secret` by default. Override the key name with `SHADI_SLIM_SHARED_SECRET_KEY`.
-
-!!! note
-
-    This shared-secret fallback is specific to these `shadictl slim` commands.
-    `agentbridge` requires DID auth exclusively — see
-    [AgentBridge → DID authentication](agentbridge.md#did-authentication).
-
-### Commands
-
-Run the local native SLIM node until interrupted:
-
-```bash
-cargo run -p agntcy-shadi-cli -- slim start-node
-```
-
-Serve a task-backed A2A peer over SLIMRPC until one request arrives or the timeout elapses:
-
-```bash
-cargo run -p agntcy-shadi-cli -- slim a2a-echo-peer \
-  --agent-id secops-a \
-  --listen-timeout-seconds 20
-```
-
-Start a temporary local SLIM node for that peer in the same process:
-
-```bash
-cargo run -p agntcy-shadi-cli -- slim a2a-echo-peer \
-  --agent-id secops-a \
-  --start-local-node
-```
-
-Send a unary A2A request over SLIMRPC:
-
-```bash
-cargo run -p agntcy-shadi-cli -- slim a2a-send \
-  --agent-id avatar \
-  --peer-agent-id secops-a \
-  --message "hello from avatar"
-```
-
-Send a streaming A2A request over SLIMRPC:
-
-```bash
-cargo run -p agntcy-shadi-cli -- slim a2a-send \
-  --agent-id avatar \
-  --peer-agent-id secops-a \
-  --message "hello from avatar" \
-  --stream
-```
-
-Broadcast an A2A message to every other member of a SLIM group channel and
-listen for theirs (Collaborate) — see [SLIM and A2A](slim_a2a.md#group-messaging-a2a-collaborate)
-for how the group itself is formed and admitted:
-
-```bash
-cargo run -p agntcy-shadi-cli -- slim a2a-collaborate \
-  --agent-id claude-code \
-  --peer-agent-ids codex,copilot,cursor-agent,avatar \
-  --message "Hi, I am claude-code — reporting in" \
-  --timeout-seconds 15
-```
-
-- `--agent-id`: this agent's id (also reads `SHADI_AGENT_ID`; default `avatar`).
-- `--peer-agent-ids`: comma-separated ids of the other group members.
-- `--message`: text to broadcast (default `"hello from SHADI A2A"`).
-- `--timeout-seconds`: how long to keep listening for others' broadcasts after sending (default `20`).
-
-Create a group whose members are *discovered* from the Agent Directory
-instead of named by hand, then hand off into the interactive shell as its
-moderator — see [Agent Directory Discovery Demo](demos/dir-group-discovery.md)
-for a full walkthrough:
-
-```bash
-cargo run -p agntcy-shadi-cli -- slim create-group \
-  --members "skill:ai_ml_engineering/agent_orchestration/multi_agent_coordination" \
-  --members "did:did:key:z6Mk..." \
-  --members "explicit:trusted-bot=did:key:z6Mk...@10.0.0.5:47560" \
-  --dir-server 127.0.0.1:8888 \
-  agntcy/shadi/dir-room
-```
-
-- `--members SPEC` (repeatable): `skill:<skill>` (Directory search by skill),
-  `running:<skill>` (running agents announced with `register --dir-announce`,
-  through runtime discovery on `--runtime`, not `--dir-server`),
-  `did:<did>` (Directory search by author DID), or
-  `explicit:<name>=<did>[@<endpoint>]` (no Directory round trip). Every
-  resolved candidate's DID is unioned into the group's trust set. A
-  `running:` agent's skills and DID are what the workload announces about
-  itself, and nothing checks them: any workload the runtime reports with a
-  matching skill joins the trust set, so use it only on a runtime whose
-  workloads you trust.
-- `--dir-server`: Agent Directory address (default `prod.gateway.ads.outshift.io:443`).
-- `--runtime`: dir-runtime address for `running:` specs (default `localhost:8888`, a local `dirctl daemon`); it gets no DIR credentials.
-- `--gh-token` / `--limit`: DIR auth token and max results per source.
-
-Requires `SHADI_SLIM_AUTH=did` — a discovered trust set is meaningless under
-shared-secret auth.
-
-### Secure agent groups (interactive shell)
-
-Group membership — as opposed to the one-shot `a2a-collaborate` broadcast
-above — is managed through `shadictl shell`, not a clap subcommand
-(`slim create-group` above is the one exception: it's a clap subcommand that
-hands off *into* this same shell once its discovered group is created):
-
-- `/slim create <org/namespace/app>`: creates a channel; the caller becomes its moderator.
-- `/slim invite <org/namespace/app>`: moderator-only, invites a participant into the channel.
-- `/slim invite-from <spec>`: moderator-only, re-resolves one `skill:`/`running:`/`did:`/`explicit:` spec
-  live and invites whichever matches are already in the group's trust set — the way to pull a
-  newly-discovered agent into an already-running group.
-- `/slim join <org/namespace/app> [--timeout SECONDS]`: blocks until invited; caller becomes a participant.
-- `/slim whoami`: prints agent name, auth mode, role, and (under DID auth) the agent and human DIDs.
-
-See [SLIM and A2A](slim_a2a.md#secure-agent-groups-identity-moderator-role-and-admission)
-for the admission model, the [Secure Agent Group Demo](demos/did-agent-group.md)
-for a full walkthrough with real coding-agent CLIs and a hand-written allow-list, and the
-[Agent Directory Discovery Demo](demos/dir-group-discovery.md) for the discovery-driven
-equivalent of `create`/`invite`.
-
 ## Next steps
 
-- Walk through a full example in [Sandbox and Policies](sandbox.md) or the [Secure Agent Group Demo](demos/did-agent-group.md).
-- Try the discovery-driven equivalent in the [Agent Directory Discovery Demo](demos/dir-group-discovery.md).
+- Walk through a full example in [Sandbox and Policies](sandbox.md) or the [Secure Agent Group Demo](demos/collaboration-demos.md).
+- Try the discovery-driven equivalent in the [Agent Directory Discovery Demo](demos/collaboration-demos.md).
 - Coordination runtime: [SHADI MAS](shadi-mas.md). `agentbridge coordinate --assembly` and `--pattern` are in [ASSEMBLY and CONVERGE](assembly-converge.md#cli).
 - See the underlying security model in [Security Notes](security.md).

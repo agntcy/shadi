@@ -30,8 +30,6 @@ mod resource_info;
 mod sandbox_snapshot;
 mod secret_store_command;
 mod secrets_command;
-mod slim_shell;
-mod slim_a2a;
 mod snapshot_command;
 mod trace_command;
 mod trusted_secret_delivery;
@@ -294,21 +292,11 @@ fn run_named_command(command: Commands) -> ExitCode {
         Commands::StoreGet(command) => run_get_secret_command(command),
         Commands::StoreDelete(command) => run_delete_secret_command(command),
         Commands::PutKey(command) => run_put_key_command(command),
-        Commands::Slim(command) => run_slim_command(command),
-        Commands::Shell(args) => run_shell_command(args, &[]),
+        Commands::Shell(args) => run_shell_command(args),
         Commands::Dir(command) => run_dir_command(command),
     }
 }
 
-fn run_slim_command(command: SlimCli) -> ExitCode {
-    // a2a-grpc / tonic-tls enable rustls `ring` beside SLIM's aws-lc-rs.
-    // rustls then skips auto-install; mTLS connect hangs or fails before
-    // the group session is created (Windows CI).
-    slim_config::tls::provider::initialize_crypto_provider();
-    match command.command {
-        SlimCommand::CreateGroup(args) => shell_command::run_slim_create_group_command(args),
-    }
-}
 
 
 fn run_cli(mut cli: Cli) -> ExitCode {

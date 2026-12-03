@@ -322,7 +322,7 @@ Controls:
   `SLIM_HUMAN_SEED` or one agent's key in `SHADI_AGENT_KEY`), verified against an explicit `SLIM_MEMBER_DIDS`
   allow-list — shared secrets are not accepted for agentbridge listeners
   (`shadi_identity::require_did_auth_from_env` rejects anything else). See the
-  [Secure Agent Group Demo](demos/did-agent-group.md) for the full admission
+  [Secure Agent Group Demo](demos/collaboration-demos.md) for the full admission
   model. This decides *who* may send a task.
 - Transport is mutually authenticated with SLIMRPC over TLS; keep the CA bundle
   private to trusted peers.

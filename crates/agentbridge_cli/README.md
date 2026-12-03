@@ -329,7 +329,7 @@ stdout:  {"ok":true,"data":"fn parse(...) { ... }"}
 
 See [scripts/agentbridge_shell*.sh](../../scripts/) (DID admission, sandbox,
 `list --local`), the one-command walkthrough in
-[docs/content/demos/did-agent-group.md](../../docs/content/demos/did-agent-group.md),
+[docs/content/demos/collaboration-demos.md](../../docs/content/demos/collaboration-demos.md),
 or the two-lines-per-turn coding loop in
 [docs/content/demos/collab-rust.md](../../docs/content/demos/collab-rust.md).
 A harness should load

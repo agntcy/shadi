@@ -127,8 +127,8 @@ The system can be read as four presentation layers:
   is checked against an explicit DID allow-list.
 - **SLIM/A2A**: point-to-point and moderator/participant group sessions
   additionally enable MLS session encryption for confidentiality and
-  integrity between agents (`agent_transport_slim`, `shadictl slim create`/
-  `invite`/`join`).
+  integrity between agents (`agent_transport_slim`, `agentbridge slim group`
+  and `slim join`).
 - **Verified sessions**: Messages are only sent/received after DID/VC checks.
 
 ### Coordination layer (SHADI MAS)

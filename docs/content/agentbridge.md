@@ -54,7 +54,7 @@ cargo run -p agentbridge_demo -- --scenario bridge
 
 See [examples/agentbridge_demo/README.md](https://github.com/agntcy/shadi/blob/main/examples/agentbridge_demo/README.md)
 for the in-process scenarios, and [scripts/agentbridge_shell*.sh](https://github.com/agntcy/shadi/blob/main/scripts/)
-or [the DID agent-group demo](demos/did-agent-group.md) for a live SLIM run.
+or [the DID agent-group demo](demos/collaboration-demos.md) for a live SLIM run.
 
 ## Architecture
 
@@ -563,7 +563,7 @@ inject the wrong agent's key and the listener signs as that agent. So a
 and refuses to start when another live local listener (`list --local`)
 already holds that DID under a different name.
 
-See the [Secure Agent Group Demo](demos/did-agent-group.md) for a full
+See the [Secure Agent Group Demo](demos/collaboration-demos.md) for a full
 worked example, including how DID admission is verified against the
 allow-list.
 
@@ -634,13 +634,13 @@ corrupting the state machine.
     | Register profiles | ✅ | `ProfileAdapter` + `crates/agentbridge/profiles/*.json` (no per-CLI Rust) |
     | `CliToolAdapter` bridge | ✅ | Any `CliAdapter` → `shadi_mas::ToolAdapter` |
     | DIR registration | ✅ | Real AgentCard (skills + SLIM endpoint) published to DIR's `integration/a2a` OASF module, DID carried in `authors` |
-    | DIR-driven group discovery | ✅ | `MemberSource` (skill search / DID lookup / explicit list) resolves SLIM group trust sets from Directory — see the [Agent Directory Discovery Demo](demos/dir-group-discovery.md) |
+    | DIR-driven group discovery | ✅ | `MemberSource` (skill search / DID lookup / explicit list) resolves SLIM group trust sets from Directory — see the [Agent Directory Discovery Demo](demos/collaboration-demos.md) |
     | `agentbridge` library | ✅ | `crates/agentbridge` |
     | CLI binary | ✅ | `agentbridge register \| list \| handoff \| delegate \| coordinate` |
     | Live A2A transport | ✅ | `LiveA2ATaskAdapter` wired into `register`, `delegate`, `handoff --from/--to slim:…`, and `coordinate` |
     | Quorum-vote finalization | ✅ | `DevelopmentEngine` — autonomous, no human required |
-    | SLIM group relay | ✅ | `shadictl slim a2a-collaborate` (SLIMRPC `Collaborate` RPC via `shadi_a2a::A2AGroupChannel`) — see [SLIM and A2A](slim_a2a.md) |
-    | DID-identified secure groups | ✅ | Moderator-invited channels admitted against a per-agent DID allow-list — see the [Secure Agent Group Demo](demos/did-agent-group.md) |
+    | SLIM group relay | ✅ | `agentbridge slim a2a-collaborate` (SLIMRPC `Collaborate` RPC via `shadi_a2a::A2AGroupChannel`) — see [SLIM and A2A](slim_a2a.md) |
+    | DID-identified secure groups | ✅ | Moderator-invited channels admitted against a per-agent DID allow-list — see the [Secure Agent Group Demo](demos/collaboration-demos.md) |
     | Application-layer DID proof | ✅ | Send/recv bound to `did:key`; forged DID rejected; `AUTH_REQUIRED` re-prove/ask/deny |
     | Native `handoff` specs | ✅ | Same `--from`/`--to` as `coordinate`, including `cursor-agent` and `slim:<id>` |
     | `register --tool cursor-agent` | ✅ | Same sandbox + DID listener as the other tools |
@@ -697,9 +697,9 @@ corrupting the state machine.
 ## Next steps
 
 - Read [SHADI MAS](shadi-mas.md) for the coordination runtime, then [ASSEMBLY and CONVERGE](assembly-converge.md) for the group protocol.
-- Try the [Secure Agent Group Demo](demos/did-agent-group.md) for a full multi-agent, DID-identified walkthrough.
+- Try the [Secure Agent Group Demo](demos/collaboration-demos.md) for a full multi-agent, DID-identified walkthrough.
 - Try the [Round-robin Rust Demo](demos/collab-rust.md) for a multi-turn loop where each agent may write at most two lines and chooses the next A2A peer.
-- Try the [Agent Directory Discovery Demo](demos/dir-group-discovery.md) to form and grow a group by discovering members in DIR instead of naming them by hand.
-- Try the [Runtime Discovery Demo](demos/dir-runtime-discovery.md) to run an agent skill from DIR as an agent (`register --record`), announce it to runtime discovery (`--dir-announce`) and find it by skill while it runs.
+- Try the [Agent Directory Discovery Demo](demos/collaboration-demos.md) to form and grow a group by discovering members in DIR instead of naming them by hand.
+- Try the [Runtime Discovery Demo](demos/collaboration-demos.md) to run an agent skill from DIR as an agent (`register --record`), announce it to runtime discovery (`--dir-announce`) and find it by skill while it runs.
 - Review the transport layer in [SLIM and A2A](slim_a2a.md).
 - See sandboxing guidance for running bridged tools in [Sandbox and Policies](sandbox.md).
