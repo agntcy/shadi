@@ -3,11 +3,6 @@ name: Publish WinGet Manifests
 on:
   workflow_call:
     inputs:
-      cli:
-        description: Which CLI to render WinGet manifests for (shadictl or agentbridge)
-        required: false
-        type: string
-        default: shadictl
       release_tag:
         description: CLI release tag to render into WinGet manifests
         required: true
@@ -24,11 +19,6 @@ on:
         required: false
   workflow_dispatch:
     inputs:
-      cli:
-        description: Which CLI to render WinGet manifests for (shadictl or agentbridge)
-        required: false
-        type: string
-        default: shadictl
       release_tag:
         description: CLI release tag to render into WinGet manifests
         required: true
@@ -54,9 +44,7 @@ jobs:
       package_version: ${{ steps.render.outputs.package_version }}
       release_url: ${{ steps.render.outputs.release_url }}
     env:
-      CLI: ${{ inputs.cli }}
       RELEASE_TAG: ${{ inputs.release_tag }}
-      APP_AUTH_CONFIGURED: ${{ secrets.PROJECT_APP_ID != '' && secrets.PROJECT_APP_KEY != '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -72,7 +60,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           python scripts/render_winget_manifests.py \
-            --cli "$CLI" \
             --tag "$RELEASE_TAG" \
             --output-dir dist/winget \
             --github-output "$GITHUB_OUTPUT"
@@ -114,7 +101,6 @@ jobs:
         shell: pwsh
         env:
           MANIFEST_REL_DIR: ${{ needs.render-winget-manifests.outputs.manifest_rel_dir }}
-          CLI: ${{ inputs.cli }}
         run: |
           function Assert-LastExit($what) {
             if ($LASTEXITCODE -ne 0) { throw "$what failed with exit $LASTEXITCODE" }
@@ -136,8 +122,8 @@ jobs:
             Write-Host "$dll -> $(if ($hits) { $hits -join '; ' } else { 'not found' })"
           }
 
-          & $env:CLI --help
-          Assert-LastExit "$env:CLI --help"
+          & shadictl --help
+          Assert-LastExit "shadictl --help"
           Write-Host "OK - installed via winget and the binary runs"
 
   publish-winget-manifests:
@@ -147,7 +133,6 @@ jobs:
     permissions:
       contents: read
     env:
-      CLI: ${{ inputs.cli }}
       RELEASE_TAG: ${{ inputs.release_tag }}
       APP_AUTH_CONFIGURED: ${{ secrets.PROJECT_APP_ID != '' && secrets.PROJECT_APP_KEY != '' }}
     steps:
@@ -204,7 +189,7 @@ jobs:
           rm -rf /tmp/winget-pkgs
           GH_TOKEN="$WINGET_PKGS_TOKEN" gh repo clone "$fork_owner/winget-pkgs" /tmp/winget-pkgs -- --depth 1
 
-          branch="automation/winget-$CLI-$PACKAGE_VERSION"
+          branch="automation/winget-shadictl-$PACKAGE_VERSION"
 
           cd /tmp/winget-pkgs
           if git remote get-url upstream >/dev/null 2>&1; then
@@ -233,7 +218,7 @@ jobs:
             exit 0
           fi
 
-          git commit -m "release: add WinGet manifest for $CLI v$PACKAGE_VERSION"
+          git commit -m "release: add WinGet manifest for shadictl v$PACKAGE_VERSION"
           git push --force --set-upstream origin "$branch"
 
           # `gh pr list --head owner:branch` does not match a cross-repo head; the REST query does.

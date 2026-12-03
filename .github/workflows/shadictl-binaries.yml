@@ -110,11 +110,11 @@ jobs:
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux' && needs.changes.outputs.workspace == 'true'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config nettle-dev libssl-dev
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS' && needs.changes.outputs.workspace == 'true'
-        run: brew install nettle pkg-config
+        run: brew install pkg-config
 
       - name: Resolve shadictl release metadata
         if: needs.changes.outputs.workspace == 'true'
@@ -122,7 +122,6 @@ jobs:
         shell: bash
         run: |
           python scripts/resolve_shadictl_release_metadata.py \
-            --cli shadictl \
             --event-name "${{ github.event_name }}" \
             --release-tag "" \
             --target "${{ matrix.target }}" \
@@ -145,49 +144,18 @@ jobs:
             --output-dir dist \
             --github-output "$GITHUB_OUTPUT"
 
-      - name: Resolve agentbridge release metadata
-        if: needs.changes.outputs.workspace == 'true'
-        id: metadata-agentbridge
-        shell: bash
-        run: |
-          python scripts/resolve_shadictl_release_metadata.py \
-            --cli agentbridge \
-            --event-name "${{ github.event_name }}" \
-            --release-tag "" \
-            --target "${{ matrix.target }}" \
-            --github-output "$GITHUB_OUTPUT"
-
-      - name: Build agentbridge
-        if: needs.changes.outputs.workspace == 'true'
-        run: cargo build -p agntcy-agentbridge-cli --release --locked --target ${{ matrix.target }}
-
-      - name: Package agentbridge release archive
-        if: needs.changes.outputs.workspace == 'true'
-        id: package-agentbridge
-        shell: bash
-        run: |
-          python scripts/package_shadictl_release.py \
-            --binary "${{ steps.metadata-agentbridge.outputs.binary_path }}" \
-            --target "${{ matrix.target }}" \
-            --version "${{ steps.metadata-agentbridge.outputs.version }}" \
-            --name "${{ steps.metadata-agentbridge.outputs.binary_name }}" \
-            --output-dir dist \
-            --github-output "$GITHUB_OUTPUT"
-
       - name: Check no OpenSSL DLL is needed (Windows)
         if: runner.os == 'Windows' && needs.changes.outputs.workspace == 'true'
         shell: pwsh
         run: |
-          # OpenSSL is vendored into SQLCipher on Windows, so neither binary may
+          # OpenSSL is vendored into SQLCipher on Windows, so the binary may not
           # import libcrypto: a dynamic link here is a user who cannot start it.
-          foreach ($exe in @("${{ steps.metadata.outputs.binary_path }}",
-                             "${{ steps.metadata-agentbridge.outputs.binary_path }}")) {
-            $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe))
-            $found = ([regex]::Matches($text, 'libcrypto-(\d+)-x64\.dll') |
-              ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique) -join ","
-            $mb = [math]::Round((Get-Item $exe).Length / 1MB, 1)
-            Write-Host "$exe ${mb} MB, imports libcrypto major(s): $(if ($found) { $found } else { 'none' })"
-            if ($found) {
-              throw "$exe imports libcrypto-$found-x64.dll; OpenSSL should be vendored on Windows"
-            }
+          $exe = "${{ steps.metadata.outputs.binary_path }}"
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe))
+          $found = ([regex]::Matches($text, 'libcrypto-(\d+)-x64\.dll') |
+            ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique) -join ","
+          $mb = [math]::Round((Get-Item $exe).Length / 1MB, 1)
+          Write-Host "$exe ${mb} MB, imports libcrypto major(s): $(if ($found) { $found } else { 'none' })"
+          if ($found) {
+            throw "$exe imports libcrypto-$found-x64.dll; OpenSSL should be vendored on Windows"
           }

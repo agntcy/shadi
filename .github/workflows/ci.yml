@@ -111,10 +111,10 @@ jobs:
           "OPENSSL_INCLUDE_DIR=$opensslDir\include" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Install Linux dependencies
         if: runner.os == 'Linux' && needs.changes.outputs.workspace == 'true'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config nettle-dev libssl-dev
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
       - name: Install macOS dependencies
         if: runner.os == 'macOS' && needs.changes.outputs.workspace == 'true'
-        run: brew install nettle pkg-config
+        run: brew install pkg-config
       - name: Validate Linux installer
         if: runner.os == 'Linux' && needs.changes.outputs.workspace == 'true'
         run: bash scripts/test_install_shadictl.sh
@@ -149,7 +149,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Linux dependencies
         if: needs.changes.outputs.workspace == 'true'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config nettle-dev libssl-dev
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
       - name: Install just
         if: needs.changes.outputs.workspace == 'true'
         uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2

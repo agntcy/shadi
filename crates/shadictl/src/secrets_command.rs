@@ -22,9 +22,9 @@ pub(crate) fn secrets_backend() {
     }
 }
 
-/// What `secrets backend` prints, following the store `agent_secrets` selects.
+/// What `secrets backend` prints, following the store `polis_secrets` selects.
 fn backend_lines() -> Vec<String> {
-    let selected = agent_secrets::platform::selected_backend();
+    let selected = polis_secrets::platform::selected_backend();
     let mut lines = vec![format!("Backend: {selected}")];
 
     if selected == "onepassword" {
@@ -38,7 +38,7 @@ fn backend_lines() -> Vec<String> {
         #[cfg(target_os = "macos")]
         lines.push("Type:    macOS Security Framework".to_string());
         #[cfg(target_os = "linux")]
-        lines.extend(keyring_lines(&agent_secrets::platform::keyring_config()));
+        lines.extend(keyring_lines(&polis_secrets::platform::keyring_config()));
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         lines.push("Type:    noop (no native secret store on this platform)".to_string());
     }
@@ -48,8 +48,8 @@ fn backend_lines() -> Vec<String> {
 /// What `secrets backend` says about the Linux keyring file: whether it is on,
 /// and where its files are. Paths only, never the password.
 #[cfg(target_os = "linux")]
-fn keyring_lines(config: &agent_secrets::platform::KeyringConfig) -> Vec<String> {
-    use agent_secrets::platform::KeyringConfig;
+fn keyring_lines(config: &polis_secrets::platform::KeyringConfig) -> Vec<String> {
+    use polis_secrets::platform::KeyringConfig;
     match config {
         KeyringConfig::Configured {
             keyring,
@@ -187,16 +187,16 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn keyring_lines_say_whether_the_keyring_is_configured_and_where() {
-        use agent_secrets::platform::KeyringConfig;
+        use polis_secrets::platform::KeyringConfig;
 
         let on = keyring_lines(&KeyringConfig::Configured {
-            keyring: "/h/.shadi/keyring/agent_secrets.db".into(),
+            keyring: "/h/.shadi/keyring/polis_secrets.db".into(),
             password_file: "/run/secrets/pw".into(),
         })
         .join("\n");
         assert!(on.contains("encrypted keyring file"), "{on}");
         assert!(
-            on.contains("/h/.shadi/keyring/agent_secrets.db"),
+            on.contains("/h/.shadi/keyring/polis_secrets.db"),
             "{on}"
         );
         assert!(on.contains("/run/secrets/pw"), "{on}");

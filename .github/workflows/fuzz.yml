@@ -4,17 +4,11 @@ on:
   pull_request:
     paths:
       - "crates/shadi_sandbox/**"
-      - "crates/shadi_identity/**"
-      - "crates/agentbridge/**"
-      - "crates/agent_secrets/**"
       - ".github/workflows/fuzz.yml"
   push:
     branches: [main]
     paths:
       - "crates/shadi_sandbox/**"
-      - "crates/shadi_identity/**"
-      - "crates/agentbridge/**"
-      - "crates/agent_secrets/**"
       - ".github/workflows/fuzz.yml"
   # The pull-request run is a smoke test. Finding anything deeper needs time,
   # so the nightly run gets five minutes per target instead of one.
@@ -38,21 +32,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: control-message,  crate: shadi_sandbox,  runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
-          - { target: policy-patch,     crate: shadi_sandbox,  runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
-          - { target: session-name,     crate: shadi_sandbox,  runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
-          - { target: session-socket,   crate: shadi_sandbox,  runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
-          - { target: socks5-frame,     crate: shadi_sandbox,  runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
-          - { target: http-proxy-request, crate: shadi_sandbox, runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
-          - { target: resolve-policy,   crate: shadi_sandbox,  runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
-          - { target: did-proof,        crate: shadi_identity, runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
-          - { target: stdio-response,   crate: agentbridge,    runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
-          - { target: member-spec,      crate: agentbridge,    runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
-          - { target: secret-mapping,   crate: agent_secrets,  runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
+          - { target: control-message,    runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
+          - { target: policy-patch,       runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
+          - { target: session-name,       runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
+          - { target: session-socket,     runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
+          - { target: socks5-frame,       runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
+          - { target: http-proxy-request, runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
+          - { target: resolve-policy,     runner: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
           # The profile builder is behind cfg(target_os = "macos") and the
           # target returns immediately anywhere else, so running it on Linux
           # would report coverage that never executed a line.
-          - { target: seatbelt-profile, crate: shadi_sandbox,  runner: macos-latest,  triple: aarch64-apple-darwin }
+          - { target: seatbelt-profile,   runner: macos-latest,  triple: aarch64-apple-darwin }
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -62,15 +52,10 @@ jobs:
         with:
           toolchain: nightly
 
-      # SQLCipher (agent_secrets on Linux) links the system libcrypto.
-      - name: Install OpenSSL headers
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libssl-dev
-
       - name: Restore Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: crates/${{ matrix.crate }}/fuzz
+          workspaces: crates/shadi_sandbox/fuzz
           # Only main writes the cache; see ci.yml.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
@@ -80,7 +65,7 @@ jobs:
           tool: cargo-fuzz
 
       - name: Fuzz ${{ matrix.target }}
-        working-directory: crates/${{ matrix.crate }}/fuzz
+        working-directory: crates/shadi_sandbox/fuzz
         env:
           # rust-toolchain.toml pins a stable channel, and it wins over the
           # toolchain the setup step installed — cargo-fuzz needs -Z, so
@@ -115,5 +100,5 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: fuzz-artifacts-${{ matrix.target }}
-          path: crates/${{ matrix.crate }}/fuzz/artifacts/
+          path: crates/shadi_sandbox/fuzz/artifacts/
           if-no-files-found: ignore

@@ -4,8 +4,8 @@
     use tempfile::TempDir;
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
-    use agent_secrets::{SecretError, SecretResult};
-    use agent_secrets::memory::SecretBytes;
+    use polis_secrets::{SecretError, SecretResult};
+    use polis_secrets::memory::SecretBytes;
 
     static STORE_FAILURE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
@@ -1909,7 +1909,7 @@
 
     #[test]
     fn lookup_failure_names_the_store_error_unless_the_key_is_just_missing() {
-        use agent_secrets::SecretError;
+        use polis_secrets::SecretError;
 
         let message = || "keychain lookup failed for seed/key".to_string();
         assert_eq!(
@@ -1932,7 +1932,7 @@
     #[test]
     fn resolve_memory_key_names_a_wrong_keyring_password() {
         let key_name = unique_key("memory/wrong-password");
-        test_store_fail_get(&key_name, || agent_secrets::SecretError::NotAuthorized);
+        test_store_fail_get(&key_name, || polis_secrets::SecretError::NotAuthorized);
         let cli = MemoryCli {
             db: PathBuf::from("unused.db"),
             key: None,

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use shadi_sandbox::{spawn_sandboxed, NetAllowlist, NetProxy, SandboxPolicy};
-use agent_secrets::SecretStore;
+use polis_secrets::SecretStore;
 use shadi_memory::{MemoryEntry, SqlCipherStore};
 use tracing::{field, info_span};
 
@@ -59,7 +59,7 @@ static TEST_SECRET_STORE_DELETE_FAILURES: OnceLock<Mutex<HashSet<String>>> = Onc
 /// Keys whose `get` fails with the given store error, to reach the paths a
 /// wrong keyring password or a missing keyring take.
 #[cfg(test)]
-type TestGetFailures = HashMap<String, fn() -> agent_secrets::SecretError>;
+type TestGetFailures = HashMap<String, fn() -> polis_secrets::SecretError>;
 
 #[cfg(test)]
 static TEST_SECRET_STORE_GET_FAILURES: OnceLock<Mutex<TestGetFailures>> = OnceLock::new();
@@ -94,26 +94,26 @@ struct TestSecretStore;
 
 #[cfg(test)]
 impl SecretStore for TestSecretStore {
-    fn put(&self, key: &str, secret: &[u8]) -> agent_secrets::SecretResult<()> {
+    fn put(&self, key: &str, secret: &[u8]) -> polis_secrets::SecretResult<()> {
         if test_secret_store_put_failures()
             .lock()
-            .map_err(|_| agent_secrets::SecretError::StorageFailure)?
+            .map_err(|_| polis_secrets::SecretError::StorageFailure)?
             .contains(key)
         {
-            return Err(agent_secrets::SecretError::StorageFailure);
+            return Err(polis_secrets::SecretError::StorageFailure);
         }
 
         let mut guard = test_secret_store_map()
             .lock()
-            .map_err(|_| agent_secrets::SecretError::StorageFailure)?;
+            .map_err(|_| polis_secrets::SecretError::StorageFailure)?;
         guard.insert(key.to_string(), secret.to_vec());
         Ok(())
     }
 
-    fn get(&self, key: &str) -> agent_secrets::SecretResult<agent_secrets::memory::SecretBytes> {
+    fn get(&self, key: &str) -> polis_secrets::SecretResult<polis_secrets::memory::SecretBytes> {
         if let Some(make_err) = test_secret_store_get_failures()
             .lock()
-            .map_err(|_| agent_secrets::SecretError::StorageFailure)?
+            .map_err(|_| polis_secrets::SecretError::StorageFailure)?
             .get(key)
         {
             return Err(make_err());
@@ -121,34 +121,34 @@ impl SecretStore for TestSecretStore {
 
         let guard = test_secret_store_map()
             .lock()
-            .map_err(|_| agent_secrets::SecretError::StorageFailure)?;
+            .map_err(|_| polis_secrets::SecretError::StorageFailure)?;
         let value = guard
             .get(key)
-            .ok_or(agent_secrets::SecretError::InvalidInput)?
+            .ok_or(polis_secrets::SecretError::InvalidInput)?
             .clone();
-        Ok(agent_secrets::memory::SecretBytes::new(value))
+        Ok(polis_secrets::memory::SecretBytes::new(value))
     }
 
-    fn delete(&self, key: &str) -> agent_secrets::SecretResult<()> {
+    fn delete(&self, key: &str) -> polis_secrets::SecretResult<()> {
         if test_secret_store_delete_failures()
             .lock()
-            .map_err(|_| agent_secrets::SecretError::StorageFailure)?
+            .map_err(|_| polis_secrets::SecretError::StorageFailure)?
             .contains(key)
         {
-            return Err(agent_secrets::SecretError::StorageFailure);
+            return Err(polis_secrets::SecretError::StorageFailure);
         }
 
         let mut guard = test_secret_store_map()
             .lock()
-            .map_err(|_| agent_secrets::SecretError::StorageFailure)?;
+            .map_err(|_| polis_secrets::SecretError::StorageFailure)?;
         guard.remove(key);
         Ok(())
     }
 
-    fn list_keys(&self) -> agent_secrets::SecretResult<Vec<String>> {
+    fn list_keys(&self) -> polis_secrets::SecretResult<Vec<String>> {
         let guard = test_secret_store_map()
             .lock()
-            .map_err(|_| agent_secrets::SecretError::StorageFailure)?;
+            .map_err(|_| polis_secrets::SecretError::StorageFailure)?;
         Ok(guard.keys().cloned().collect())
     }
 }
@@ -160,7 +160,7 @@ fn open_default_store() -> Box<dyn SecretStore> {
 
 #[cfg(not(test))]
 fn open_default_store() -> Box<dyn SecretStore> {
-    agent_secrets::default_store()
+    polis_secrets::default_store()
 }
 
 #[cfg(test)]
@@ -170,7 +170,7 @@ fn open_creating_store() -> Box<dyn SecretStore> {
 
 #[cfg(not(test))]
 fn open_creating_store() -> Box<dyn SecretStore> {
-    agent_secrets::creating_store()
+    polis_secrets::creating_store()
 }
 
 #[cfg(test)]
@@ -198,7 +198,7 @@ fn test_secret_store_get_failures() -> &'static Mutex<TestGetFailures> {
 /// Make `get(key)` fail with the error `make_err` builds. Not cleared by
 /// `test_store_clear_failures`, so a test needs a key of its own.
 #[cfg(test)]
-fn test_store_fail_get(key: &str, make_err: fn() -> agent_secrets::SecretError) {
+fn test_store_fail_get(key: &str, make_err: fn() -> polis_secrets::SecretError) {
     test_secret_store_get_failures()
         .lock()
         .expect("test store get failures lock")
@@ -275,11 +275,11 @@ pub(crate) fn wait_until_executable(path: &std::path::Path) {
 }
 
 fn main() -> ExitCode {
-    shadi_telemetry::init("shadi-core");
+    polis_telemetry::init("shadi-core");
     let cli = Cli::parse();
     let code = run_cli(cli);
     // Export is batched, so queued spans need flushing before we exit.
-    shadi_telemetry::shutdown();
+    polis_telemetry::shutdown();
     code
 }
 
