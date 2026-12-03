@@ -11,29 +11,14 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 
-CLI_CONFIGS = {
-    "shadictl": {
-        "manifest": ROOT / "crates" / "shadictl" / "Cargo.toml",
-        "tag_prefix": "agntcy-shadi-cli-v",
-        "binary_name": "shadictl",
-    },
-    "agentbridge": {
-        "manifest": ROOT / "crates" / "agentbridge_cli" / "Cargo.toml",
-        "tag_prefix": "agntcy-agentbridge-cli-v",
-        "binary_name": "agentbridge",
-    },
-}
+MANIFEST = ROOT / "crates" / "shadictl" / "Cargo.toml"
+TAG_PREFIX = "agntcy-shadi-cli-v"
+BINARY_NAME = "shadictl"
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Resolve CLI release metadata for the GitHub Actions workflow."
-    )
-    parser.add_argument(
-        "--cli",
-        choices=sorted(CLI_CONFIGS),
-        default="shadictl",
-        help="Which CLI to resolve release metadata for (default: shadictl).",
+        description="Resolve shadictl release metadata for the GitHub Actions workflow."
     )
     parser.add_argument(
         "--event-name",
@@ -92,18 +77,17 @@ def resolve_binary_path(target: str, binary_name: str) -> str:
 
 def main() -> None:
     args = parse_args()
-    config = CLI_CONFIGS[args.cli]
 
-    version = load_version(config["manifest"])
+    version = load_version(MANIFEST)
     release_tag = resolve_release_tag(
-        args.event_name, args.release_tag, version, config["manifest"], config["tag_prefix"]
+        args.event_name, args.release_tag, version, MANIFEST, TAG_PREFIX
     )
 
     outputs = {
         "version": version,
         "release_tag": release_tag,
-        "binary_path": resolve_binary_path(args.target, config["binary_name"]),
-        "binary_name": config["binary_name"],
+        "binary_path": resolve_binary_path(args.target, BINARY_NAME),
+        "binary_name": BINARY_NAME,
     }
 
     with args.github_output.open("a", encoding="utf-8") as handle:

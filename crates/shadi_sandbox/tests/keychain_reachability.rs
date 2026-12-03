@@ -93,5 +93,5 @@ fn which_profiles_can_reach_the_keychain() {
         minimal_runs,
         "the binary did not run under minimal, so its failure to read proves nothing"
     );
-    assert!(!minimal, "a minimal-profile child read an agent_secrets-style keychain item");
+    assert!(!minimal, "a minimal-profile child read an polis_secrets-style keychain item");
 }

@@ -133,8 +133,9 @@ Rust crate releases are driven by `.github/workflows/release-rust.yml` using
    release job.
 - The release job requires the repository secret `CARGO_REGISTRY_TOKEN` and
    fails early if the token is missing.
-- Non-publishable workspace members such as `shadi_demo_bot` are excluded from
-   release-plz so they do not generate release tags or publish attempts.
+- A workspace member that is not meant for crates.io sets `publish = false` and
+   is excluded in `release-plz.toml`, from the start, so it never generates a
+   release tag or a publish attempt.
 - `.github/workflows/shadictl-binaries.yml` builds and packages `shadictl` for
    the primary release targets on every PR and `main` push: Linux
    `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, macOS

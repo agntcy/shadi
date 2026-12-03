@@ -20,23 +20,3 @@ coverage:
 ignore:
   # Runnable demos and sample artifacts (not built under `cargo llvm-cov --tests`).
   - "examples"
-  # Agent Directory discovery/publish — shells out to the external `dirctl` CLI.
-  - "crates/agentbridge/src/dir_registry.rs"
-  # agentbridge CLI entrypoint and command runners that require a live SLIM node
-  # or spawn external subprocesses (integration-tested manually, not in CI).
-  - "crates/agentbridge_cli/src/main.rs"
-  - "crates/agentbridge_cli/src/commands/register.rs"
-  - "crates/agentbridge_cli/src/commands/coordinate.rs"
-  - "crates/agentbridge_cli/src/commands/delegate.rs"
-  - "crates/agentbridge_cli/src/commands/request_invite.rs"
-  - "crates/agentbridge_cli/src/commands/handoff.rs"
-  - "crates/agentbridge_cli/src/commands/list.rs"
-  # dir-runtime announcement — the SIGTERM handler, the card listener's thread
-  # and the exits when either fails run only in a live `register`; descriptors,
-  # locators and the private directory are unit-tested.
-  - "crates/agentbridge_cli/src/commands/announce.rs"
-  # Live A2A/SLIM transport task adapter — the send path needs a running node.
-  - "crates/shadi_mas/src/experiments/mod.rs"
-  # SLIM controller client — needs a live controller endpoint (see PR #99);
-  # pure logic (arg parsing, route name construction/formatting) is unit-tested.
-  - "crates/shadictl/src/slim_controller.rs"

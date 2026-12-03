@@ -1,35 +1,13 @@
 [workspace]
 members = [
-  "crates/agent_secrets",
-  "crates/agent_transport_slim",
-  "crates/shadi_a2a",
-  "examples/shadi_demo_bot",
-  "examples/agentbridge_demo",
-  "crates/shadi_mas",
-  "crates/agentbridge",
-  "crates/agentbridge_cli",
-  "crates/shadi_identity",
   "crates/shadi_memory",
-  "crates/shadi_credential",
   "crates/shadi_sandbox",
-  "crates/shadi_telemetry",
-  "crates/shadictl"
+  "crates/shadictl",
 ]
 default-members = [
-  "crates/agent_secrets",
-  "crates/agent_transport_slim",
-  "crates/shadi_a2a",
-  "examples/shadi_demo_bot",
-  "examples/agentbridge_demo",
-  "crates/shadi_mas",
-  "crates/agentbridge",
-  "crates/agentbridge_cli",
-  "crates/shadi_identity",
   "crates/shadi_memory",
-  "crates/shadi_credential",
   "crates/shadi_sandbox",
-  "crates/shadi_telemetry",
-  "crates/shadictl"
+  "crates/shadictl",
 ]
 resolver = "2"
 

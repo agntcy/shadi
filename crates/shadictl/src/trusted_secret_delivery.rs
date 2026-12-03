@@ -1,7 +1,7 @@
 use super::*;
 
-use agent_secrets::memory::SecretBytes;
-use agent_secrets::{parse_key_name, parse_name_mappings};
+use polis_secrets::memory::SecretBytes;
+use polis_secrets::{parse_key_name, parse_name_mappings};
 use std::collections::{HashMap, HashSet};
 use sha2::{Digest, Sha256};
 #[cfg(unix)]

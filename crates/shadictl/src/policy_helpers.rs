@@ -147,9 +147,9 @@ pub(crate) fn inject_keychain_with_store(
 /// `message` with the store's own error after it, so a wrong keyring password
 /// or a corrupt keyring isn't reported as a key that is merely missing. Only
 /// `InvalidInput`, how the stores say a key isn't there, keeps `message` as is.
-pub(crate) fn lookup_failure(message: String, err: &agent_secrets::SecretError) -> String {
+pub(crate) fn lookup_failure(message: String, err: &polis_secrets::SecretError) -> String {
     match err {
-        agent_secrets::SecretError::InvalidInput => message,
+        polis_secrets::SecretError::InvalidInput => message,
         err => format!("{message}: {err}"),
     }
 }

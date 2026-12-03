@@ -240,11 +240,64 @@ fn dirctl_binary() -> String {
     std::env::var("SHADI_DIRCTL_BINARY").unwrap_or_else(|_| "dirctl".to_string())
 }
 
+/// Environment variables holding SHADI's own secrets, or paths to its private
+/// keys. `dirctl` is a separate binary SHADI shells out to and does not
+/// control, so it must not inherit them (#484).
+const WITHHELD_FROM_DIRCTL: &[&str] = &[
+    // The human root secret every agent key is derived from.
+    "SLIM_HUMAN_SEED",
+    // One agent's pre-derived signing key (base64).
+    "SHADI_AGENT_KEY",
+    // Where the keyring holding agent keys lives, and its password file.
+    "SHADI_KEYRING_PATH",
+    "SHADI_KEYRING_PASSWORD_FILE",
+    "SLIM_SHARED_SECRET",
+    "SHADI_SSH_PASSPHRASE",
+    "SHADI_MEMORY_KEY",
+    "SLIM_TLS_KEY",
+    "A2A_TLS_KEY",
+    "SLIM_AUTH_TOKEN_FILE",
+    // The channel manager's API token, as a path.
+    "SHADI_CHANNEL_MANAGER_TOKEN_FILE",
+    // The GitHub token SHADI publishes to and looks up in the Agent Directory
+    // with; it is set on the `dirctl` run below, not inherited.
+    "DIRECTORY_CLIENT_GITHUB_TOKEN",
+    // The 1Password service account token SHADI's 1Password backend uses:
+    // it can read the whole vault.
+    "OP_SERVICE_ACCOUNT_TOKEN",
+    // The key of SHADI's credential vault (#474).
+    "SHADI_CREDENTIAL_KEY",
+];
+
+/// For `dirctl`, which needs none of SHADI's or SLIM's settings: removes every
+/// `SHADI_*` and `SLIM_*` variable, whether inherited or set on `cmd`, and the
+/// rest of [`WITHHELD_FROM_DIRCTL`] except the DIR token, which is dirctl's
+/// own. Call it before setting dirctl's `DIRECTORY_CLIENT_*` variables.
+fn withhold_for_dirctl(cmd: &mut Command) -> &mut Command {
+    let names: Vec<_> = std::env::vars_os()
+        .map(|(name, _)| name)
+        .chain(cmd.get_envs().map(|(name, _)| name.to_owned()))
+        .filter(|name| {
+            let name = name.to_string_lossy();
+            name.starts_with("SHADI_") || name.starts_with("SLIM_")
+        })
+        .collect();
+    for name in names {
+        cmd.env_remove(name);
+    }
+    for name in WITHHELD_FROM_DIRCTL {
+        if *name != "DIRECTORY_CLIENT_GITHUB_TOKEN" {
+            cmd.env_remove(name);
+        }
+    }
+    cmd
+}
+
 /// A `dirctl` command that inherits none of SHADI's or SLIM's settings, seeds
 /// and agent keys included; only the DIR token is passed on.
 fn dirctl_command() -> Command {
     let mut cmd = Command::new(dirctl_binary());
-    agentbridge::subprocess::withhold_for_dirctl(&mut cmd);
+    withhold_for_dirctl(&mut cmd);
     cmd
 }
 

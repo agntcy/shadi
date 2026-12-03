@@ -16,28 +16,12 @@ import urllib.request
 ROOT = Path(__file__).resolve().parent.parent
 WORKSPACE_MANIFEST = ROOT / "Cargo.toml"
 
-CLI_CONFIGS = {
-    "shadictl": {
-        "manifest": ROOT / "crates" / "shadictl" / "Cargo.toml",
-        "tag_pattern": re.compile(r"^agntcy-shadi-cli-v(?P<version>[0-9A-Za-z.+-]+)$"),
-        "default_output": ROOT / "Formula" / "shadictl.rb",
-        "class_name": "Shadictl",
-        "crate_path": "crates/shadictl",
-        "binary_name": "shadictl",
-        "linux_needs_openssl": True,
-    },
-    "agentbridge": {
-        "manifest": ROOT / "crates" / "agentbridge_cli" / "Cargo.toml",
-        "tag_pattern": re.compile(
-            r"^agntcy-agentbridge-cli-v(?P<version>[0-9A-Za-z.+-]+)$"
-        ),
-        "default_output": ROOT / "Formula" / "agentbridge.rb",
-        "class_name": "Agentbridge",
-        "crate_path": "crates/agentbridge_cli",
-        "binary_name": "agentbridge",
-        "linux_needs_openssl": False,
-    },
-}
+CLI_MANIFEST = ROOT / "crates" / "shadictl" / "Cargo.toml"
+TAG_PATTERN = re.compile(r"^agntcy-shadi-cli-v(?P<version>[0-9A-Za-z.+-]+)$")
+DEFAULT_OUTPUT = ROOT / "Formula" / "shadictl.rb"
+CLASS_NAME = "Shadictl"
+BINARY_NAME = "shadictl"
+USER_AGENT = "agntcy-release-tooling"
 
 FORMULA_HEADER = textwrap.dedent(
     """\
@@ -50,24 +34,18 @@ FORMULA_HEADER = textwrap.dedent(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Render the Homebrew formula for a released CLI tag."
-    )
-    parser.add_argument(
-        "--cli",
-        choices=sorted(CLI_CONFIGS),
-        default="shadictl",
-        help="Which CLI to render a formula for (default: shadictl).",
+        description="Render the Homebrew formula for a released shadictl tag."
     )
     parser.add_argument(
         "--tag",
         required=True,
-        help="Release tag, e.g. agntcy-shadi-cli-v<version> or agntcy-agentbridge-cli-v<version>",
+        help="Release tag, e.g. agntcy-shadi-cli-v<version>",
     )
     parser.add_argument(
         "--output",
         type=Path,
-        default=None,
-        help="Formula output path (default: Formula/<cli>.rb)",
+        default=DEFAULT_OUTPUT,
+        help=f"Formula output path (default: {DEFAULT_OUTPUT})",
     )
     return parser.parse_args()
 
@@ -87,7 +65,7 @@ def resolve_workspace_value(package: dict, workspace_package: dict, key: str) ->
 
 
 def fetch_sha256(url: str) -> str:
-    request = urllib.request.Request(url, headers={"User-Agent": "GitHub-Copilot"})
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     digest = hashlib.sha256()
     with urllib.request.urlopen(request, timeout=60) as response:
         while True:
@@ -100,7 +78,7 @@ def fetch_sha256(url: str) -> str:
 
 def released_sha256(url: str) -> str:
     """The digest the release publishes, rather than re-hashing the archive."""
-    request = urllib.request.Request(f"{url}.sha256", headers={"User-Agent": "GitHub-Copilot"})
+    request = urllib.request.Request(f"{url}.sha256", headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             first = response.read().decode("utf-8").split()
@@ -115,29 +93,21 @@ def ruby_string(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def render_formula(cli: str, tag: str) -> str:
-    config = CLI_CONFIGS[cli]
-    match = config["tag_pattern"].match(tag)
+def render_formula(tag: str) -> str:
+    match = TAG_PATTERN.match(tag)
     if not match:
-        raise SystemExit(f"expected {config['tag_pattern'].pattern} tag, got: {tag}")
+        raise SystemExit(f"expected {TAG_PATTERN.pattern} tag, got: {tag}")
 
-    workspace = load_toml(WORKSPACE_MANIFEST)
-    cli_manifest = load_toml(config["manifest"])
-    workspace_package = workspace["workspace"]["package"]
-    package = cli_manifest["package"]
+    workspace_package = load_toml(WORKSPACE_MANIFEST)["workspace"]["package"]
+    package = load_toml(CLI_MANIFEST)["package"]
 
     description = package["description"]
     homepage = resolve_workspace_value(package, workspace_package, "repository")
     license_id = resolve_workspace_value(package, workspace_package, "license")
-    source_url = f"{homepage}/archive/refs/tags/{tag}.tar.gz"
-    source_sha256 = fetch_sha256(source_url)
     git_url = homepage if homepage.endswith(".git") else f"{homepage}.git"
-    class_name = config["class_name"]
-    crate_path = config["crate_path"]
-    binary_name = config["binary_name"]
+    binary_name = BINARY_NAME
 
     version = match.group("version")
-    needs_openssl = config["linux_needs_openssl"]
 
     def arch_blocks(targets: dict[str, str], indent: str) -> str:
         blocks = []
@@ -158,24 +128,21 @@ def render_formula(cli: str, tag: str) -> str:
     linux_block = arch_blocks(
         {"arm": "aarch64-unknown-linux-gnu", "intel": "x86_64-unknown-linux-gnu"}, "    "
     )
-    if needs_openssl:
-        linux_block += (
-            '\n\n    depends_on "patchelf" => :build'
-            '\n    depends_on "openssl@3"'
-        )
-        # The released binary carries no DT_RUNPATH, so the loader would look for
-        # libcrypto.so.3 on the system path and miss Homebrew's copy.
-        rpath = (
-            '\n\n    return unless OS.linux?\n\n'
-            '    system "patchelf", "--set-rpath", Formula["openssl@3"].opt_lib,'
-            f' bin/"{binary_name}"'
-        )
-    else:
-        rpath = ""
+    linux_block += (
+        '\n\n    depends_on "patchelf" => :build'
+        '\n    depends_on "openssl@3"'
+    )
+    # The released binary carries no DT_RUNPATH, so the loader would look for
+    # libcrypto.so.3 on the system path and miss Homebrew's copy.
+    rpath = (
+        '\n\n    return unless OS.linux?\n\n'
+        '    system "patchelf", "--set-rpath", Formula["openssl@3"].opt_lib,'
+        f' bin/"{binary_name}"'
+    )
 
     formula_body = textwrap.dedent(
         f"""\
-        class {class_name} < Formula
+        class {CLASS_NAME} < Formula
           desc \"{ruby_string(description)}\"
           homepage \"{ruby_string(homepage)}\"
           version \"{version}\"
@@ -207,10 +174,9 @@ def render_formula(cli: str, tag: str) -> str:
 
 def main() -> int:
     args = parse_args()
-    output = args.output or CLI_CONFIGS[args.cli]["default_output"]
-    formula = render_formula(args.cli, args.tag)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(formula, encoding="utf-8")
+    formula = render_formula(args.tag)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(formula, encoding="utf-8")
     return 0
 
 

@@ -2,20 +2,10 @@
 release_always = false
 publish = true
 # A library crate's artifact is the crates.io release; a GitHub release for it
-# carries no assets. Only the two crates that ship binaries get one.
+# carries no assets. Only shadictl ships binaries, so only it gets one.
 git_release_enable = false
 publish_no_verify = true
 publish_timeout = "30m"
-
-[[package]]
-name = "shadi_demo_bot"
-publish = false
-release = false
-
-[[package]]
-name = "agentbridge_demo"
-publish = false
-release = false
 
 [[package]]
 name = "agntcy-shadi-cli"
@@ -26,35 +16,6 @@ git_release_enable = true
 # shadictl no longer keeps a crate-local changelog.
 changelog_path = "CHANGELOG.md"
 changelog_include = [
-  "agntcy-agentbridge",
-  "agntcy-agentbridge-cli",
-  "agntcy-shadi-a2a",
-  "agntcy-shadi-agent-secrets",
-  "agntcy-shadi-agent-transport-slim",
-  "agntcy-shadi-credential",
-  "agntcy-shadi-identity",
-  "agntcy-shadi-mas",
   "agntcy-shadi-memory",
   "agntcy-shadi-sandbox",
-  "agntcy-shadi-telemetry",
 ]
-
-[[package]]
-name = "agntcy-agentbridge-cli"
-git_release_enable = true
-
-# cargo-semver-checks rebuilds each crate's crates.io baseline without a
-# lockfile, and these baselines no longer build: a2a-client-lf 0.2.6 moved to
-# a2a-lf 0.4, so a fresh resolve mixes A2A 0.3 and 0.4 types. Re-enable once a
-# version of each built on the 0.4 SDK is published (agntcy/shadi#434).
-[[package]]
-name = "agntcy-agentbridge"
-semver_check = false
-
-[[package]]
-name = "agntcy-shadi-a2a"
-semver_check = false
-
-[[package]]
-name = "agntcy-shadi-mas"
-semver_check = false
