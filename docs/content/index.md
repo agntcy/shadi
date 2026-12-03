@@ -68,16 +68,6 @@ hide:
   <div class="shadi-features">
     <div class="shadi-feature-card">
       <div class="shadi-feature-card__art">
-        <img src="assets/shadi-why-icons/identity.svg" alt="" width="22" height="22" loading="lazy" />
-      </div>
-      <p class="shadi-feature-card__title">Verified Identity</p>
-      <p class="shadi-feature-card__text">
-        Deterministic human-to-agent derivation with provenance checks, so every session is
-        traceable back to a real, authorized principal.
-      </p>
-    </div>
-    <div class="shadi-feature-card">
-      <div class="shadi-feature-card__art">
         <img src="assets/shadi-why-icons/secrets.svg" alt="" width="22" height="22" loading="lazy" />
       </div>
       <p class="shadi-feature-card__title">Secrets Gate</p>
@@ -105,15 +95,6 @@ hide:
         SQLCipher-backed local state keeps agent memory encrypted at rest, on disk, between runs.
       </p>
     </div>
-    <div class="shadi-feature-card">
-      <div class="shadi-feature-card__art">
-        <img src="assets/shadi-why-icons/transport.svg" alt="" width="22" height="22" loading="lazy" />
-      </div>
-      <p class="shadi-feature-card__title">Secure Transport</p>
-      <p class="shadi-feature-card__text">
-        DID-authenticated, MLS-encrypted messaging between agents via SLIM and A2A.
-      </p>
-    </div>
   </div>
 </section>
 
@@ -134,26 +115,6 @@ hide:
     <span class="shadi-bridge__harness">Gemini CLI</span>
     <span class="shadi-bridge__harness shadi-bridge__harness--more">+ any CLI tool</span>
   </div>
-  <div class="shadi-bridge__zero-trust">
-    <div class="shadi-bridge__zt-item">
-      <span class="shadi-bridge__zt-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" role="img"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-1.2 14.6L6.6 11.4l1.4-1.4 2.8 2.8 5.8-5.8 1.4 1.4-7.2 7.2z"/></svg>
-      </span>
-      <span>Every agent authenticates with its own DID — no shared secrets, ever.</span>
-    </div>
-    <div class="shadi-bridge__zt-item">
-      <span class="shadi-bridge__zt-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" role="img"><path d="M12 17a2 2 0 0 0 2-2 2 2 0 0 0-2-2 2 2 0 0 0-2 2 2 2 0 0 0 2 2zm6-9h-1V6a5 5 0 0 0-10 0v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zM8.9 6a3.1 3.1 0 0 1 6.2 0v2H8.9V6z"/></svg>
-      </span>
-      <span>mTLS-protected transport over SLIM, end to end.</span>
-    </div>
-    <div class="shadi-bridge__zt-item">
-      <span class="shadi-bridge__zt-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" role="img"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
-      </span>
-      <span>Explicit member allow-list — only verified agents can join.</span>
-    </div>
-  </div>
   <a class="shadi-community-contribute__btn" href="https://github.com/agntcy/agentbridge">
     Learn about agentbridge
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/></svg>
@@ -168,7 +129,7 @@ hide:
       <div class="shadictl-terminal-main">
         <div class="shadictl-terminal" data-mode="demo">
           <div class="shadictl-terminal-bar">
-            <span class="shadictl-terminal-title">avatar@shadi:~</span>
+            <span class="shadictl-terminal-title">user@shadi:~</span>
             <div class="shadictl-terminal-controls" aria-hidden="true">
               <span class="shadictl-terminal-control">&#8211;</span>
               <span class="shadictl-terminal-control shadictl-terminal-control-close">&#10005;</span>
@@ -184,12 +145,7 @@ hide:
       </div>
       <div class="shadictl-terminal-side">
         <div class="shadictl-terminal-intro-group" id="shadictl-terminal-intros">
-          <p class="shadictl-terminal-intro" data-intro-level="collaborate">
-            Create a moderator-owned SLIM channel, invite coding agents by DID, and broadcast to
-            the whole group with A2A Collaborate. See the
-            <a href="demos/collaboration-demos/">Secure Agent Group Demo</a> for the full walkthrough.
-          </p>
-          <p class="shadictl-terminal-intro" data-intro-level="sandbox" hidden>
+          <p class="shadictl-terminal-intro" data-intro-level="sandbox">
             Launch a real command inside SHADI's sandbox, with a secret released only to the
             verified session. See the <a href="cli/">CLI Reference</a> for the full flag set.
           </p>
@@ -199,8 +155,7 @@ hide:
           </p>
         </div>
         <div class="shadictl-terminal-actions">
-          <button type="button" class="shadictl-terminal-btn is-active" data-demo-level="collaborate">Secure Group</button>
-          <button type="button" class="shadictl-terminal-btn" data-demo-level="sandbox">Run Sandboxed</button>
+          <button type="button" class="shadictl-terminal-btn is-active" data-demo-level="sandbox">Run Sandboxed</button>
           <button type="button" class="shadictl-terminal-btn" data-demo-level="policy">Inspect Policy</button>
         </div>
       </div>

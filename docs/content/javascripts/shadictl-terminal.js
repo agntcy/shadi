@@ -63,7 +63,7 @@
     section.setAttribute("data-shadictl-bound", "1");
 
     var state = {
-      demoLevel: "collaborate",
+      demoLevel: "sandbox",
       demoTimer: null,
       demoObserver: null,
       demoRunning: false,
@@ -76,14 +76,13 @@
     };
 
     var scriptsByLevel = {
-      collaborate: "collaborateDemoScript",
       sandbox: "sandboxDemoScript",
       policy: "policyDemoScript",
     };
 
     function getActiveScript() {
       var data = getData();
-      var key = scriptsByLevel[state.demoLevel] || scriptsByLevel.collaborate;
+      var key = scriptsByLevel[state.demoLevel] || scriptsByLevel.sandbox;
       return data[key] || [];
     }
 
