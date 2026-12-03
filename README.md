@@ -48,18 +48,16 @@ a way to pass work to agents that are not on that host.
 - Verify who a local agent is before releasing secrets on this machine.
 - Constrain what a local process can read, write, execute, and reach.
 - Keep this host's memory encrypted at rest.
-- Admit only authenticated SLIM peers onto this host's node.
 - Reach agents on other hosts over A2A ([agentbridge](https://github.com/agntcy/agentbridge)), not ad-hoc pipes.
 - Audit local changes with snapshots and runtime inspection tools.
 
 ## What You Get
 
 - [`shadictl`](https://agntcy.github.io/shadi/cli/#shadictl-shadi): the main CLI for policy, sandbox execution, secrets, memory, and shell control. Identity and credential commands are `polisctl`'s now.
-- [`agentbridge`](https://github.com/agntcy/agentbridge): the A2A interconnect across hosts — coding CLIs (Claude Code, Copilot, Codex, Cursor Agent) are the flagship peers. Developed there; its crates still ship from here until [#650](https://github.com/agntcy/shadi/issues/650), and its binaries until [agntcy/agentbridge#42](https://github.com/agntcy/agentbridge/issues/42).
+- [`agentbridge`](https://github.com/agntcy/agentbridge): the A2A interconnect across hosts — coding CLIs (Claude Code, Copilot, Codex, Cursor Agent) are the flagship peers. Developed, built and released there.
 - [`shadi_sandbox`](https://agntcy.github.io/shadi/architecture/#sandbox-layer): OS-enforced sandbox policy.
-- [`agent_secrets`](https://agntcy.github.io/shadi/architecture/#secrets-layer): keychain-backed secret storage and verification gates.
+- [`agntcy-polis-secrets`](https://github.com/agntcy/polis): keychain-backed secret storage and verification gates, consumed from crates.io.
 - [`shadi_memory`](https://agntcy.github.io/shadi/architecture/#memory-layer): SQLCipher-backed local memory.
-- [`examples/shadi_demo_bot`](examples/shadi_demo_bot/README.md): a Rust demo bot that exercises the main SHADI features, including SLIM messaging.
 
 ## Install the CLI
 
@@ -101,10 +99,7 @@ publishes its own archives, formula and WinGet manifest.
 ```bash
 cargo build
 cargo test
-cargo run -p shadi_demo_bot -- feature-bot
 ```
-
-The demo bot runs a compact end-to-end check across secrets, memory, sandboxing, and local SLIM messaging.
 
 ## Learn More
 
@@ -115,7 +110,7 @@ The demo bot runs a compact end-to-end check across secrets, memory, sandboxing,
 - Security model: [Security Notes](https://agntcy.github.io/shadi/security/)
 - CLI reference: [CLI Reference](https://agntcy.github.io/shadi/cli/)
 - Sandbox and policy details: [Sandbox and Policies](https://agntcy.github.io/shadi/sandbox/)
-- Shell and demo workflows: [examples/shell_demo/README.md](examples/shell_demo/README.md) and [examples/shadi_demo_bot/README.md](examples/shadi_demo_bot/README.md)
+- Shell and demo workflows: [examples/shell_demo/README.md](examples/shell_demo/README.md)
 
 ## Contributing
 

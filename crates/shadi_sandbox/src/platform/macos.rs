@@ -898,11 +898,17 @@ mod tests {
     #[test]
     fn build_profile_escapes_tmpdir_literals() {
         let _guard = HOME_LOCK.lock().expect("home lock");
+        // HOME_LOCK does not serialise the tests that merely call
+        // tempfile::tempdir(), and those read TMPDIR too — so it has to name a
+        // directory that exists, or one of them fails while this test holds it.
+        let quoted = std::env::temp_dir().join("shadi-\"quoted\"");
+        std::fs::create_dir_all(&quoted).expect("create quoted tmpdir");
+
         let original = std::env::var("TMPDIR").ok();
-        std::env::set_var("TMPDIR", "/tmp/shadi-\"quoted\"");
+        std::env::set_var("TMPDIR", &quoted);
 
         let profile = build_profile(&SandboxPolicy::new()).unwrap();
-        assert!(profile.contains("/tmp/shadi-\\\"quoted\\\""));
+        assert!(profile.contains("shadi-\\\"quoted\\\""));
 
         if let Some(value) = original {
             std::env::set_var("TMPDIR", value);
