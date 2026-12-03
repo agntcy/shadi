@@ -7,7 +7,7 @@ workspace-wide view of each release.
 
 ## [Unreleased]
 
-## [0.3.1](https://github.com/agntcy/shadi/compare/agntcy-shadi-cli-v0.3.0...agntcy-shadi-cli-v0.3.1) - 2026-12-02
+## [0.4.0](https://github.com/agntcy/shadi/compare/agntcy-shadi-cli-v0.3.0...agntcy-shadi-cli-v0.4.0) - 2026-12-02
 
 ### Other
 
