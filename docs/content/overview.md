@@ -28,20 +28,26 @@ SHADI is built for environments where trust boundaries matter:
 
 ## Five Layers of Runtime Safety
 
-Each layer builds on the previous one to reduce blast radius and make behavior auditable.
+Each layer builds on the previous one to reduce blast radius and make behavior
+auditable. SHADI enforces the middle three on this host; the first and last are
+supplied by its sibling projects.
 
-1. **Verified Identity**: deterministic human-to-agent derivation with provenance checks.
+1. **Verified Identity** ([polis](https://github.com/agntcy/polis)):
+   deterministic human-to-agent derivation with provenance checks.
 2. **Secrets Gate**: keychain-backed secrets with optional 1Password integration.
 3. **Kernel Sandbox**: OS-enforced policies with portable profiles and JSON policy support.
 4. **Encrypted Memory**: SQLCipher-backed local state for agent memory.
-5. **Secure Transport**: DID-authenticated, MLS-encrypted messaging via SLIM and A2A.
+5. **Secure Transport** ([agentbridge](https://github.com/agntcy/agentbridge)):
+   DID-authenticated, MLS-encrypted messaging via SLIM and A2A.
 
 ## Architecture Snapshot
 
 SHADI presents the runtime as four product layers:
 
 1. **Experience and control**: operators define profiles, policies, and workload launch intent.
-2. **Secure runtime**: identity, secret control, trusted delivery, sandboxing, transport, and encrypted memory enforce the launch contract.
+2. **Secure runtime**: secret control, trusted delivery, sandboxing and
+   encrypted memory enforce the launch contract, against an identity polis
+   verifies.
 3. **Protected workloads**: agents and tools run inside that approved boundary.
 4. **External systems**: GitHub, model providers, and SLIM/A2A peers are reached only after policy and trust checks succeed.
 
@@ -49,16 +55,11 @@ SHADI presents the runtime as four product layers:
 
 - Git-backed sandbox snapshots for before/after capture and audit trails.
 - Process-scoped secret injection and trusted delivery with exact executable matching.
-- CLI workflows for policy, identity, key management, and sandbox execution.
-- Example agents and demos, including a SecOps workflow against real GitHub signals.
-- **SHADI MAS**: epoch-disciplined coordination runtime (`shadi_mas`) that
-  drives ASSEMBLY / CONVERGE and the class engines AgentBridge consumes.
-- **agentbridge**: interconnect Claude Code, Copilot, Codex, Cursor Agent, and
-  other CLI coding tools via A2A, SLIM, and DIR with autonomous coordination
-  toward a shared goal.
-- **Secure agent groups**: moderator-invited SLIM channels admitted against a
-  per-agent DID allow-list, with many-to-many A2A Collaborate broadcast
-  messaging between every member.
+- CLI workflows for policy, key management, memory, trace and sandbox execution.
+- Example agents and demos under `examples/`.
+
+Coordinating a team of agents, secure agent groups and the MAS runtime are
+[agentbridge](https://github.com/agntcy/agentbridge)'s.
 
 ## Runtime Model (At a Glance)
 

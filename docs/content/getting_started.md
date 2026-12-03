@@ -132,8 +132,11 @@ access on verified sessions.
 
 === "Derive an Agent Identity"
 
+    Identity moved to [polis](https://github.com/agntcy/polis), so this one
+    is `polisctl`:
+
     ```bash
-    cargo run -p agntcy-shadi-cli -- \
+    polisctl \
       derive-agent-identity \
       --source gpg \
       --human-secret human/gpg \

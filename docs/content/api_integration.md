@@ -6,13 +6,13 @@ This guide describes SHADI APIs and integration patterns for applications.
 
 ```bash
 # 1) Fetch human public key from GitHub and store DID artifacts.
-cargo run -p agntcy-shadi-cli -- did-from-github --user alice --out human.did.json
+polisctl did-from-github --user alice --out human.did.json
 
 # 2) Store the human OpenPGP secret key locally.
 cargo run -p agntcy-shadi-cli -- put-key --key human/gpg --in /path/to/human-secret.asc
 
 # 3) Derive agent identities and keys.
-cargo run -p agntcy-shadi-cli -- derive-agent-did --secret human/gpg --name agent-a --prefix agents
+polisctl derive-agent-did --secret human/gpg --name agent-a --prefix agents
 ```
 
 ```mermaid
@@ -65,7 +65,8 @@ Most applications integrate SHADI in three layers:
 
 ## Rust API
 
-The Rust integration surface lives in `agent_secrets`.
+The Rust integration surface lives in polis's `polis_secrets` crate,
+published as `agntcy-polis-secrets`.
 
 ### Core traits and types
 
@@ -82,7 +83,7 @@ The Rust integration surface lives in `agent_secrets`.
 ### Example: verify then access secrets
 
 ```rust
-use agent_secrets::{AgentSecretAccess, AgentVerifier, SecretError, SessionContext};
+use polis_secrets::{AgentSecretAccess, AgentVerifier, SecretError, SessionContext};
 
 struct AllowVerifier;
 
@@ -97,7 +98,7 @@ impl AgentVerifier for AllowVerifier {
 }
 
 fn main() -> Result<(), SecretError> {
-    let store = agent_secrets::default_store();
+    let store = polis_secrets::default_store();
     let verifier = AllowVerifier;
     let access = AgentSecretAccess::new(store.as_ref(), &verifier);
 
@@ -134,7 +135,7 @@ OS `gpg`:
 cargo run -p agntcy-shadi-cli -- \
   put-key --key human/gpg --in /path/to/human-secret.asc
 
-cargo run -p agntcy-shadi-cli -- \
+polisctl \
   derive-agent-did --secret human/gpg --name agent-a --prefix agents
 ```
 
@@ -153,7 +154,7 @@ of agent DIDs and key material stored in the SHADI secret store.
 1. Fetch the public OpenPGP key from GitHub and create a DID document:
 
     ```bash
-    cargo run -p agntcy-shadi-cli -- \
+    polisctl \
       did-from-github --user alice --out human.did.json
     ```
 
@@ -173,10 +174,10 @@ from GitHub):
 3. Derive agent identities and keys from the human secret key:
 
     ```bash
-    cargo run -p agntcy-shadi-cli -- \
+    polisctl \
       derive-agent-did --secret human/gpg --name agent-a --prefix agents
 
-    cargo run -p agntcy-shadi-cli -- \
+    polisctl \
       derive-agent-did --secret human/gpg --name agent-b --prefix agents
     ```
 
@@ -228,7 +229,7 @@ Rust APIs return `SecretError`:
 ## Recommended integration steps
 
 1. Generate or import a human OpenPGP key and store it with `put-key`.
-2. Derive agent DIDs and keypairs with `derive-agent-did`.
+2. Derive agent DIDs and keypairs with `polisctl derive-agent-did`.
 3. Implement a DID/VC verification callback in your app.
 4. Set `session.verified = true` only after verification succeeds.
 5. Use `AgentSecretAccess` to access secrets.
