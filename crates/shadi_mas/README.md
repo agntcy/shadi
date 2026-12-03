@@ -4,9 +4,9 @@
 multi-agent systems. It owns group semantics: epochs, event discipline,
 finalization, and the engines that apply a class update.
 
-The site page is [SHADI MAS](../../docs/content/shadi-mas.md). The two
+This crate moves to [agentbridge](https://github.com/agntcy/agentbridge), where it is documented. The two
 group phases are
-[ASSEMBLY and CONVERGE](../../docs/content/assembly-converge.md).
+[ASSEMBLY and CONVERGE](https://github.com/agntcy/agentbridge/blob/main/docs/content/assembly-converge.md).
 
 This crate does not own transport, identity, sandboxing, or the
 `agentbridge` CLI.

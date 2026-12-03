@@ -77,26 +77,18 @@ nav:
   - Introduction:
       - Overview: overview.md
       - Architecture: architecture.md
-      - SHADI MAS: shadi-mas.md
       - Security Notes: security.md
       - Design Overview: design.md
   - Guides:
       - Install the CLI: install.md
       - Getting Started: getting_started.md
+      - Sandbox and Policies: sandbox.md
       - Operations: operations.md
       - Telemetry: telemetry.md
-      - Sandbox and Policies: sandbox.md
   - Integrations:
       - API Guide: api_integration.md
-      - SLIM and A2A: slim_a2a.md
-      - Collaboration demos: demos/collaboration-demos.md
-      - Round-robin Rust Demo: demos/collab-rust.md
-      - Round-robin Rust sample run: demos/collab-rust-sample.md
-      - A2A unicast demo: demos/a2a-grpc.md
-      - A2A unicast sample run: demos/a2a-grpc-sample.md
-      - AgentBridge: agentbridge.md
-      - ASSEMBLY and CONVERGE: assembly-converge.md
       - Mobile: mobile_integration.md
+      - Collaboration demos: demos/collaboration-demos.md
   - Reference:
       - CLI Reference: cli.md
   - Community: community.md

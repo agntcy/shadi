@@ -14,8 +14,8 @@ OS-level sandboxing, encrypted local memory, and secure transport.
 - Need the system model? Read [Architecture](architecture.md) and [Security Notes](security.md).
 - Integrating into an agent or app? Start with the [API Guide](api_integration.md).
 - Looking for flags and commands? See the [CLI Reference](cli.md).
-- Connecting CLI coding tools autonomously? Start with [AgentBridge](agentbridge.md).
-- Coordinating a team of agents? Start with [SHADI MAS](shadi-mas.md), then [ASSEMBLY and CONVERGE](assembly-converge.md).
+- Connecting agents across hosts, or coordinating a team of them? That is
+  [agentbridge](https://github.com/agntcy/agentbridge)'s job now.
 
 ## Why SHADI
 

@@ -132,6 +132,6 @@ agentbridge coordinate \
 
 Live multi-turn coding (two lines of Rust per agent, round-robin until
 `cargo test` passes):
-[docs/content/demos/collab-rust.md](../../docs/content/demos/collab-rust.md).
+[the round-robin Rust demo](https://github.com/agntcy/agentbridge/blob/main/docs/content/demos/collab-rust.md).
 
-See [docs/content/agentbridge.md](../../docs/content/agentbridge.md) for architecture and roadmap.
+See [agentbridge's documentation](https://github.com/agntcy/agentbridge/blob/main/docs/content/agentbridge.md) for architecture and roadmap.

@@ -1,27 +1,40 @@
 # Design Overview
 
-The workspace contains these crates:
+## What SHADI owns
 
-- agent_secrets: secret storage and access control
-- shadictl: CLI for sandboxing, key management, identity, and policy resolution
-- shadi_memory: SQLCipher-backed encrypted memory store
-- shadi_sandbox: OS sandbox enforcement layer
-- shadi_identity: DID identity derivation and SLIM DID-JWT auth
-- shadi_a2a: A2A-over-SLIM wrapper, including secure group (Collaborate) messaging
-- shadi_mas: SHADI MAS coordination runtime — epochs, engines, ASSEMBLY / CONVERGE. See [SHADI MAS](shadi-mas.md) and [ASSEMBLY and CONVERGE](assembly-converge.md).
-- agentbridge / agentbridge_cli: general-purpose A2A agent interconnect (register, handoff, delegate, coordinate); ships with CLI coding-tool adapters (Claude Code, Copilot, Codex, Cursor Agent) as its flagship use case
-- agent_transport_slim: transport adapter for SLIM/A2A and stdio bridge for SHADI-managed sessions
-- shadi_telemetry: OpenTelemetry tracing/metrics initialization
+- **shadi_sandbox** — OS sandbox enforcement (Seatbelt, Landlock, AppContainer).
+- **shadi_memory** — SQLCipher-backed encrypted memory store.
+- **shadictl** — the CLI: policy, sandbox execution, secrets, memory, trace
+  and directory access.
 
-Platform-specific backends live under agent_secrets/src/platform.
+Platform-specific secret backends live under `agent_secrets/src/platform`.
+
+## What is still built here but owned elsewhere
+
+The workspace has not finished splitting. These crates are still built and
+published from this repository, and go dormant once their new homes publish —
+tracked in [#650](https://github.com/agntcy/shadi/issues/650) and
+[#647](https://github.com/agntcy/shadi/issues/647).
+
+| Crate | Moves to |
+| --- | --- |
+| `agent_secrets` | [polis](https://github.com/agntcy/polis) |
+| `shadi_identity` | polis |
+| `shadi_credential` | polis |
+| `shadi_telemetry` | polis |
+| `agentbridge`, `agentbridge_cli` | [agentbridge](https://github.com/agntcy/agentbridge) |
+| `shadi_a2a` | agentbridge |
+| `shadi_mas` | agentbridge |
+| `agent_transport_slim` | agentbridge |
+
+The versions already released under their old names keep resolving, so
+nothing depending on them has to move.
 
 ## Documentation
 
-The documentation site is built with MkDocs. See docs/README.md for running it
-locally.
+The site is built with MkDocs. See `docs/README.md` for running it locally.
 
 ## Next steps
 
 - See how these crates fit together in [Architecture](architecture.md).
-- Coordination runtime: [SHADI MAS](shadi-mas.md).
-- Start using the runtime with [Getting Started](getting_started.md).
+- Start using the sandbox with [Getting Started](getting_started.md).

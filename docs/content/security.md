@@ -14,120 +14,19 @@ It does not assume a hostile OS for v1.
 OpenPGP key handling is performed in-process via `sequoia-openpgp` rather than
 shelling out to `gpg`.
 
-## Agent key derivation
+## Identity is polis's
 
-SHADI derives local agent keys from human identity material using:
+Deriving an agent key from a human identity, naming it as a `did:key`, and
+verifying that derivation are [polis](https://github.com/agntcy/polis)'s, and
+so is the reasoning about what those proofs do and do not establish. SHADI
+consumes a verified identity; it does not produce one.
 
-- KDF: `HKDF-SHA256`
-- Salt: `shadi-agent-derive`
-- IKM: human source bytes — see the sources below
-- Info: agent name
+Admitting remote peers over SLIM, and the auth layering that separates "may
+this process join the mesh" from "which agent is speaking", are
+[agentbridge](https://github.com/agntcy/agentbridge)'s.
 
-The 32-byte HKDF output becomes an Ed25519 private key seed. SHADI stores the
-derived public key and computes `did:key` from that key.
-
-### Human identity sources
-
-| `--source` | IKM | Human DID |
-|---|---|---|
-| `gpg` | OpenPGP secret-key material as stored | `did-from-gpg`, or `did-from-github` (Ed25519 GPG key only) |
-| `ssh` | the key's 32-byte Ed25519 seed | `did-from-ssh`, or `did-from-github --key-type ssh` |
-| `seed` | the stored bytes verbatim | none — the root is not a published key |
-
-Sources are not interchangeable: each produces different agent DIDs for the same
-agent name, because the IKM differs.
-
-The `ssh` source uses the key's **seed** rather than the key file's bytes,
-because the OpenSSH container is not a stable encoding — re-encrypting with a new
-passphrase rewrites the file while the key is unchanged. Deriving from the file
-would silently change every agent DID. (`gpg` predates this and hashes its stored
-material, so re-exporting a GPG key can change its derived agents.)
-
-Only `ssh-ed25519` is accepted. Hardware-backed `sk-ssh-ed25519` keys expose no
-private key and cannot root a derivation.
-
-An SSH passphrase is read from the secret store
-(`--ssh-passphrase-secret <ref>`) or `SHADI_SSH_PASSPHRASE`, never from a command
--line argument, which would be visible to any local process via `ps`.
-
-Because an SSH key is normally published at `github.com/<user>.keys`, the human
-DID derived from its public half is verifiable by anyone against the account that
-claims it — the private half never leaves the machine. That public binding is
-what "sign in with GitHub" contributes; it is not secret material. What it does
-**not** yet establish is that a given agent belongs to that human at SLIM
-admission time — see the note below.
-
-## Human-to-agent linkage verification
-
-Use `polisctl verify-agent-identity` to recompute the expected agent key and
-DID from the same human source and compare them to stored values. This command
-and the rest of the identity surface moved out of `shadictl` to
-[agntcy/polis](https://github.com/agntcy/polis); `shadictl` is sandboxing only.
-
-If a human DID binding is stored (`{prefix}/{agent}/human_did`), verification
-can additionally assert that the binding matches a specific human DID key.
-
-This check is local and offline. On the wire, SLIM admission verifies the *agent*
-DID against the `SLIM_MEMBER_DIDS` allow-list; `SLIM_HUMAN_DID` is reported for
-display and is not verified, so a peer cannot currently prove which human an
-agent belongs to. Tracked in agntcy/shadi#141.
-
-This is the trust bootstrap path end to end — from human identity material to
-gated secret and memory access:
-
-```mermaid
-flowchart LR
-  Source[Human identity source] --> Derive[Derive agent identity]
-  Derive --> Register[Register trusted secrets]
-  Register --> Verify[Verify session and operator context]
-  Verify --> Access[Authorize secret access]
-  Access --> Protect[Release memory key]
-  Protect --> Persist[Persist encrypted state]
-```
-
-1. Human identity material is imported or derived.
-2. SHADI stores agent keys, DIDs, and optional provenance bindings in the secret store.
-3. Session verification gates later reads.
-4. The SQLCipher memory key is retrieved through the same secret-control path rather than living in plaintext config.
-
-## Node auth versus application auth
-
-Two different things are called authentication on the SLIM path. Mixing them
-is how a mesh member can present another agent's DID. Tracked in
-agntcy/shadi#182; the handoff proof is agntcy/shadi#183.
-
-**Node auth** answers: may this process join the mesh? SLIM 2.3 and later
-provide that — `slim login` (OIDC device flow), SPIRE workload identity, or a
-legacy shared secret. A node credential says the process is allowed on the
-wire. It does not say which agent sent a message.
-
-**Application auth** answers: which agent is speaking, and whose is it?
-SLIM does not provide this. SHADI does, with `did:key` agent DIDs derived
-from the human's key. Agentbridge must verify that DID on a handoff,
-delegate, or coordinate task — not the node credential.
-
-| Layer | Question | Credential | Who checks it |
-|---|---|---|---|
-| Node | May this process join the mesh? | `slim login` / SPIRE SVID / shared secret | SLIM |
-| Application | Which agent sent this message? | Agent `did:key` signed over the payload | SHADI / agentbridge |
-| Human binding | Which human does that agent belong to? | Attestation over the agent DID | Not on the wire yet (#141) |
-| Channel grant | May this participant join or leave that channel? | The channel owner's signature over the channel, participant, action, role, expiry and a nonce, in the SLIM channel manager's grant format | Whoever performs the change: the owner's moderator today, the channel manager later (#420) |
-
-Rules that must stay true when SLIM node auth is adopted:
-
-- Agentbridge verifies SHADI's agent DID chain before accepting a handoff.
-  A node SVID is not a substitute.
-- The node credential and the agent DID travel together; they are not
-  interchangeable.
-- `SessionContext.did` is proven from a signature on the message on the
-  agentbridge SLIM path (`SessionContext.did_proven`). A locally set
-  `session.verified` bool is not application auth.
-- Shared-secret node auth remains valid only for single-mesh setups and
-  is rejected by `agentbridge register --slim-endpoint`, because a
-  listener forwards incoming A2A tasks to a local CLI.
-
-Adopting SLIM's `TokenProvider` / `Verifier` (agntcy/shadi#179) and
-`slim login` / SPIRE (agntcy/shadi#180) must not collapse these layers.
+What follows is SHADI's own part: where secrets live on this host, how they
+reach a process, and what the sandbox stops.
 
 ## Linux keyring file backend
 
@@ -141,9 +40,9 @@ headless and in containers. Without that variable the store is unavailable.
   Compatibility profile grants (`~/.config`, `~/.local`, `~/.cache`).
 - Relative paths are rejected, so the keyring can't land in a granted working
   directory by accident.
-- Only key provisioning (`shadictl put-key`, `derive-agent-identity` and
-  `derive-agent-did`) creates a keyring; everything else fails with
-  `StoreNotFound` until it exists.
+- Only key provisioning creates a keyring — `shadictl put-key`, or
+  `polisctl derive-agent-identity` / `derive-agent-did`. Everything else
+  fails with `StoreNotFound` until it exists.
 - SQLCipher checks the password on every open, also for a keyring with no
   keys. An empty file would take any password, so it is refused instead of
   being written. A password file with a NUL byte is refused, so the password
@@ -161,7 +60,7 @@ headless and in containers. Without that variable the store is unavailable.
   sandbox: reading it fails until the sandbox can read the keyring, or both
   sides set `SHADI_CREDENTIAL_BACKEND=sqlcipher`.
 - `SHADI_KEYRING_PATH` and `SHADI_KEYRING_PASSWORD_FILE` are withheld from the
-  harness agentbridge launches.
+  harness a consumer launches; agentbridge does.
 
 Unlike the macOS keychain, there is no per-application access control: a
 process that can read both the keyring and its password file can decrypt every
@@ -306,37 +205,6 @@ Treat environment injection as explicit disclosure, not as the default secure
 path. Prefer final-consumer delivery when the parent process only needs to
 launch a child tool rather than directly hold the credential.
 
-## agentbridge listeners
-
-`agentbridge register` exposes a local coding tool as an A2A service over SLIM.
-Every incoming task is forwarded to that tool's subprocess.
-
-!!! danger "Registered listeners are a remote code-execution surface"
-
-    Any peer that can reach the listener's SLIM name can drive the local tool
-    (some adapters, such as `copilot`, run with `--allow-all-tools`).
-
-Controls:
-
-- SLIM peers authenticate with a per-agent DID (`SHADI_SLIM_AUTH=did`, and
-  `SLIM_HUMAN_SEED` or one agent's key in `SHADI_AGENT_KEY`), verified against an explicit `SLIM_MEMBER_DIDS`
-  allow-list — shared secrets are not accepted for agentbridge listeners
-  (`shadi_identity::require_did_auth_from_env` rejects anything else). See the
-  [Secure Agent Group Demo](demos/collaboration-demos.md) for the full admission
-  model. This decides *who* may send a task.
-- Transport is mutually authenticated with SLIMRPC over TLS; keep the CA bundle
-  private to trusted peers.
-- **Enforced**: `register --slim-endpoint` refuses to start unless it is running
-  under a SHADI [sandbox](sandbox.md) with network blocked by default
-  (`shadi_sandbox::sandbox_enforced`, which checks that the kernel refuses
-  outbound connections rather than trusting environment variables). Seatbelt/Landlock/AppContainer
-  sandboxes are kernel-enforced and inherited by child processes, so wrapping
-  `agentbridge register` in `shadictl` confines whatever CLI tool the adapter
-  spawns to run a task — agentbridge has no sandboxing logic of its own, it
-  leans entirely on `shadictl`'s existing enforcement. This decides *what* a
-  task can do once it runs. See
-  [AgentBridge → Security model](agentbridge.md#security-model).
-
 ## Threat model
 
 ### Secrets and credential theft
@@ -345,11 +213,6 @@ Controls:
 - **Stopped**: Exfiltration of secrets from disk when keystore access is denied.
 - **Stopped**: Accidental logging of secrets by non-verified sessions.
 - **Mitigated**: In-memory exposure via zeroization and limited lifetime.
-
-### Identity spoofing / provenance ambiguity
-
-- **Stopped**: Undetected key substitution when `verify-agent-identity` is used.
-- **Mitigated**: Agent ownership ambiguity via stored `human_did` binding + verification.
 
 ### Filesystem abuse
 
@@ -361,50 +224,38 @@ Controls:
 
 - **Stopped**: Network access when `net_block` is enabled.
 
-### Agent-to-agent data leakage
-
-- **Stopped**: Unverified peers joining a session; DID-JWT authentication and
-  (for groups) an explicit member allow-list gate admission.
-- **Stopped**: Unauthorized peers reading messages; MLS provides confidentiality
-  on point-to-point and group SLIM sessions.
-- **Stopped**: Message tampering; MLS provides integrity/authentication.
-
 ### Privilege escalation
 
-- **Mitigated**: Prompt-level or path-level agent reasoning by applying sandbox policy before launch.
-- **Mitigated**: Running blocked commands via CLI blocklist when that feature is used.
+- **Mitigated**: Prompt-level or path-level agent reasoning, by applying sandbox policy before launch.
+- **Mitigated**: Running blocked commands, via the CLI blocklist when that feature is used.
 - **Mitigated**: Kernel-level constraints remain even if the agent tries to evade application-layer logic.
 
 ### Threat-to-control mapping
 
 | Threat | Control | Outcome |
 | --- | --- | --- |
-| Unverified secret access | DID/VC verifier + `AgentSecretAccess` | Blocked |
+| Unverified secret access | Verifier + `AgentSecretAccess` | Blocked |
 | Secret theft at rest | OS keystore storage | Blocked |
 | Secret exfiltration in sandbox | OS sandbox + net block | Blocked |
-| Unauthorized file access | Seatbelt/AppContainer allowlists | Blocked |
+| Unauthorized file access | Seatbelt/Landlock/AppContainer allowlists | Blocked |
 | Destructive commands | CLI blocklist | Mitigated |
-| Peer/agent impersonation on SLIM | DID-JWT auth + member allow-list | Blocked |
-| Message interception | MLS in SLIM | Blocked |
-| Message tampering | MLS integrity | Blocked |
-| Agent identity substitution | HKDF derivation + verify-agent-identity | Blocked (with verification) |
 | Process escape | Kernel enforcement | Mitigated |
 
 !!! warning "Non-goals and residual risks"
 
     - Protecting against a fully compromised host OS or kernel-level malware.
-    - Metadata privacy beyond message content when using SLIM/MLS, or network traffic metadata (timing, sizes, endpoints) in general.
+    - Establishing who an agent is. That is polis's, and SHADI relies on it.
     - ACL changes on Windows could be interrupted before rollback in a crash.
     - Application-level path deny rules are weaker than OS-enforced sandbox restrictions; do not rely on path matching alone for high-assurance policy. `shadictl --deny` is enforced by Seatbelt (first match) and Landlock (omit the grant). Landlock cannot carve one file out of a parent allow. Windows records deny in `--print-policy` but does not subtract AppContainer ACLs yet.
 
 !!! tip "Deployment guidance"
 
     - Prefer running agents under the sandbox with a JSON policy file.
-    - Use explicit disclosure only when a demo or workload truly needs the secret in the parent process, and prefer process-scoped or delegated trusted delivery where possible.
+    - Use explicit disclosure only when a workload truly needs the secret in the parent process, and prefer process-scoped or delegated trusted delivery where possible.
     - Rotate secrets and use short-lived tokens whenever possible.
 
 ## Next steps
 
 - See the high-level system model in [Architecture](architecture.md).
 - Put this into practice with [Sandbox and Policies](sandbox.md).
-- Review agentbridge's specific threat model in [AgentBridge → Security model](agentbridge.md#security-model).
+- Review agentbridge's threat model in [its security notes](https://github.com/agntcy/agentbridge/blob/main/docs/content/security.md).

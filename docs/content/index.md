@@ -120,10 +120,11 @@ hide:
 <section class="shadi-bridge">
   <h2 class="shadi-section-title">Bring Your Own Coding Agent</h2>
   <p class="shadi-bridge__lede">
-    <strong>agentbridge</strong> lets Claude Code, Codex, GitHub Copilot, Cursor Agent — and any
-    other CLI coding tool, including Gemini CLI, via a generic adapter — hand off context,
-    delegate tasks, and coordinate autonomously with each other over A2A on SLIM. Zero trust
-    throughout: every agent authenticates with its own DID, never a shared secret.
+    <strong><a href="https://github.com/agntcy/agentbridge">agentbridge</a></strong> — now its
+    own project — lets Claude Code, Codex, GitHub Copilot, Cursor Agent and any other CLI coding
+    tool hand off context, delegate tasks and coordinate over A2A on SLIM. SHADI's part is
+    confinement: its listeners refuse to start unless something already blocks their network,
+    and shadictl --net-block is one way to satisfy that.
   </p>
   <div class="shadi-bridge__harnesses">
     <span class="shadi-bridge__harness">Claude Code</span>
@@ -153,7 +154,7 @@ hide:
       <span>Explicit member allow-list — only verified agents can join.</span>
     </div>
   </div>
-  <a class="shadi-community-contribute__btn" href="agentbridge/">
+  <a class="shadi-community-contribute__btn" href="https://github.com/agntcy/agentbridge">
     Learn about agentbridge
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/></svg>
   </a>
