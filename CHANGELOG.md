@@ -7,6 +7,16 @@ workspace-wide view of each release.
 
 ## [Unreleased]
 
+## [0.5.0](https://github.com/agntcy/shadi/compare/agntcy-shadi-cli-v0.4.0...agntcy-shadi-cli-v0.5.0) - 2026-12-04
+
+### Fixed
+
+- *(deps)* require agntcy-polis-secrets 0.5.2 ([#689](https://github.com/agntcy/shadi/pull/689))
+
+### Other
+
+- *(shadictl)* [**breaking**] remove the dir command, which moved to agentbridge ([#686](https://github.com/agntcy/shadi/pull/686))
+
 ## [0.4.0](https://github.com/agntcy/shadi/compare/agntcy-shadi-cli-v0.3.0...agntcy-shadi-cli-v0.4.0) - 2026-12-02
 
 ### Other
