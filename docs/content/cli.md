@@ -44,7 +44,7 @@ cargo run -p agntcy-shadi-cli -- [FLAGS] -- [COMMAND]
     - `--git-snapshot-untracked`: Include an explicit untracked-file inventory in the snapshot artifact.
     - `--watch-policy`: Watch the policy file for changes and hot-reload it (see [Sandbox and Policies](sandbox.md#dynamic-policy-updates)).
     - `--name NAME`: Human-readable name for this sandbox session; the control socket is created at `$TMPDIR/shadi-ctl-<name>.sock` instead of `$TMPDIR/shadi-ctl-<pid>.sock`, so it can be attached by name (`/attach <name>`). Letters, digits, hyphens, and underscores only.
-    - `--record REF`: OASF record reference (CID, `name`, `name:version`, or `name:version@cid`) printed to stderr on session start, linking this run to a published Agent Directory record.
+    - `--record REF`: OASF record reference (CID, `name`, `name:version`, or `name:version@cid`) printed to stderr on session start, linking this run to a published Agent Directory record. Fetch or verify the record with `agentbridge dir`.
 
 ### Secret backend selection
 
