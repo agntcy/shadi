@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "agntcy-polis-secrets"
-version = "0.5.0"
+version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a439ed573a91bb44b4c15c5d408a6e14d2db851d7f0c442632c7d88f99b6ec08"
+checksum = "23f64a28f2c8f5e3669f38223f2741bc746770dd3e2a07f98bdbf673f892c216"
 dependencies = [
  "base64",
  "rusqlite",

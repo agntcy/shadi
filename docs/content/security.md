@@ -35,9 +35,11 @@ database, unlocked with the password in the file named by
 `SHADI_KEYRING_PASSWORD_FILE`. It needs no D-Bus or daemon, so it works
 headless and in containers. Without that variable the store is unavailable.
 
-- The keyring defaults to `~/.shadi/keyring/polis_secrets.db`
-  (`SHADI_KEYRING_PATH` overrides it), outside the home directories the
-  Compatibility profile grants (`~/.config`, `~/.local`, `~/.cache`).
+- The keyring defaults to `~/.shadi/keyring/agent_secrets.db`
+  (`SHADI_KEYRING_PATH` overrides it; shadictl 0.4.0 used `polis_secrets.db`,
+  so rename that file or point the variable at it), outside the home
+  directories the Compatibility profile grants (`~/.config`, `~/.local`,
+  `~/.cache`).
 - Relative paths are rejected, so the keyring can't land in a granted working
   directory by accident.
 - Only key provisioning creates a keyring — `shadictl put-key`, or
