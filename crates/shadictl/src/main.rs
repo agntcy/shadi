@@ -234,10 +234,10 @@ fn test_store_clear_failures() {
 #[cfg(test)]
 pub(crate) fn scrub_test_secret_backend_env(command: &mut Command) {
     for key in [
-        "SHADI_SECRET_BACKEND",
-        "SHADI_OP_VAULT",
-        "SHADI_OP_ACCOUNT",
-        "SHADI_OP_BINARY",
+        "POLIS_SECRET_BACKEND",
+        "POLIS_OP_VAULT",
+        "POLIS_OP_ACCOUNT",
+        "POLIS_OP_BINARY",
         "OP_SERVICE_ACCOUNT_TOKEN",
     ] {
         command.env_remove(key);

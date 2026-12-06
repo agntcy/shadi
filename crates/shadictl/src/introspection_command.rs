@@ -69,11 +69,11 @@ fn resolve_policy_value(resolved: &ResolvedPolicy) -> Result<Value, String> {
 }
 
 fn secret_backend_from_env() -> SecretBackendConfig {
-    let selected = std::env::var("SHADI_SECRET_BACKEND").unwrap_or_else(|_| "keychain".to_string());
+    let selected = std::env::var("POLIS_SECRET_BACKEND").unwrap_or_else(|_| "keychain".to_string());
     SecretBackendConfig {
         selected,
-        op_vault: std::env::var("SHADI_OP_VAULT").ok(),
-        op_account: std::env::var("SHADI_OP_ACCOUNT").ok(),
+        op_vault: std::env::var("POLIS_OP_VAULT").ok(),
+        op_account: std::env::var("POLIS_OP_ACCOUNT").ok(),
     }
 }
 
@@ -795,13 +795,13 @@ mod tests {
 
     #[test]
     fn secret_backend_from_env_reads_values() {
-        std::env::set_var("SHADI_SECRET_BACKEND", "external-backend");
-        std::env::set_var("SHADI_OP_VAULT", "vault-a");
-        std::env::set_var("SHADI_OP_ACCOUNT", "account-a");
+        std::env::set_var("POLIS_SECRET_BACKEND", "external-backend");
+        std::env::set_var("POLIS_OP_VAULT", "vault-a");
+        std::env::set_var("POLIS_OP_ACCOUNT", "account-a");
         let cfg = secret_backend_from_env();
-        std::env::remove_var("SHADI_SECRET_BACKEND");
-        std::env::remove_var("SHADI_OP_VAULT");
-        std::env::remove_var("SHADI_OP_ACCOUNT");
+        std::env::remove_var("POLIS_SECRET_BACKEND");
+        std::env::remove_var("POLIS_OP_VAULT");
+        std::env::remove_var("POLIS_OP_ACCOUNT");
 
         assert_eq!(cfg.selected, "external-backend");
         assert_eq!(cfg.op_vault.as_deref(), Some("vault-a"));

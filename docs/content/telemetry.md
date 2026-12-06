@@ -12,8 +12,8 @@ OpenTelemetry variables below.
   - Example: `http://localhost:4318`
 - `OTEL_SERVICE_NAME`: Override the service name reported by SHADI components.
   - Default: `shadi-core` (shadictl).
-- `SHADI_OTEL_CONSOLE`: Set to `1` to print spans to stdout when no OTLP endpoint is set.
-- `SHADI_OTEL_FILE`: Write JSON trace logs to a local file (one JSON object per line).
+- `POLIS_OTEL_CONSOLE`: Set to `1` to print spans to stdout when no OTLP endpoint is set.
+- `POLIS_OTEL_FILE`: Write JSON trace logs to a local file (one JSON object per line).
 
 ## Local Collector Setup
 
@@ -53,10 +53,10 @@ shadictl --policy ./policy.json -- echo "hello"
 
 ## Local Trace Files
 
-To write trace logs directly to disk, set `SHADI_OTEL_FILE`:
+To write trace logs directly to disk, set `POLIS_OTEL_FILE`:
 
 ```bash
-export SHADI_OTEL_FILE=.shadi/traces.jsonl
+export POLIS_OTEL_FILE=.shadi/traces.jsonl
 shadictl --policy ./policy.json -- echo "hello"
 ```
 
@@ -72,9 +72,9 @@ shadictl trace --file .shadi/traces.jsonl summary
 
 ## Notes
 
-- When `OTEL_EXPORTER_OTLP_ENDPOINT` is unset and `SHADI_OTEL_CONSOLE` is not enabled,
+- When `OTEL_EXPORTER_OTLP_ENDPOINT` is unset and `POLIS_OTEL_CONSOLE` is not enabled,
   tracing is a no-op.
-- Service naming is standardized under the `service.namespace=shadi` resource attribute
+- Service naming is standardized under the `service.namespace=polis` resource attribute
   so core runtime and SecOps spans can be correlated.
 
 ## Next steps

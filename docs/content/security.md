@@ -32,11 +32,11 @@ reach a process, and what the sandbox stops.
 
 On Linux the default secret store is an encrypted keyring file, a SQLCipher
 database, unlocked with the password in the file named by
-`SHADI_KEYRING_PASSWORD_FILE`. It needs no D-Bus or daemon, so it works
+`POLIS_KEYRING_PASSWORD_FILE`. It needs no D-Bus or daemon, so it works
 headless and in containers. Without that variable the store is unavailable.
 
 - The keyring defaults to `~/.shadi/keyring/agent_secrets.db`
-  (`SHADI_KEYRING_PATH` overrides it; shadictl 0.4.0 used `polis_secrets.db`,
+  (`POLIS_KEYRING_PATH` overrides it; shadictl 0.4.0 used `polis_secrets.db`,
   so rename that file or point the variable at it), outside the home
   directories the Compatibility profile grants (`~/.config`, `~/.local`,
   `~/.cache`).
@@ -57,11 +57,11 @@ headless and in containers. Without that variable the store is unavailable.
 - Each call opens the keyring and closes it again, so neither the derived key
   nor decrypted pages stay in memory between calls.
 - The store counts as configured, and the credential vault picks it, whenever
-  `SHADI_KEYRING_PASSWORD_FILE` is set, also inside a sandbox that denies the
+  `POLIS_KEYRING_PASSWORD_FILE` is set, also inside a sandbox that denies the
   file. A credential issued on the host is then not silently missing in the
   sandbox: reading it fails until the sandbox can read the keyring, or both
-  sides set `SHADI_CREDENTIAL_BACKEND=sqlcipher`.
-- `SHADI_KEYRING_PATH` and `SHADI_KEYRING_PASSWORD_FILE` are withheld from the
+  sides set `POLIS_CREDENTIAL_BACKEND=sqlcipher`.
+- `POLIS_KEYRING_PATH` and `POLIS_KEYRING_PASSWORD_FILE` are withheld from the
   harness a consumer launches; agentbridge does.
 
 Unlike the macOS keychain, there is no per-application access control: a
@@ -84,7 +84,7 @@ Create the password from random bytes and keep it private, for example
 
 ## 1Password backend
 
-When `SHADI_SECRET_BACKEND=onepassword` is set, secrets are stored in a
+When `POLIS_SECRET_BACKEND=onepassword` is set, secrets are stored in a
 1Password vault instead of the OS keychain. The backend shells out to the `op`
 CLI (1Password CLI v2). No secrets are cached in memory beyond the lifetime of
 each operation.
@@ -92,7 +92,7 @@ each operation.
 - Items are stored as Secure Notes with base64-encoded content, tagged `shadi`.
 - For CI/headless environments, set `OP_SERVICE_ACCOUNT_TOKEN` (never stored
   by SHADI; consumed directly by `op`).
-- The vault name defaults to `shadi` and can be overridden via `SHADI_OP_VAULT`.
+- The vault name defaults to `shadi` and can be overridden via `POLIS_OP_VAULT`.
 
 ## Secret delivery and disclosure modes
 

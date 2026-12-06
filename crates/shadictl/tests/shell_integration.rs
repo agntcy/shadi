@@ -554,7 +554,7 @@ fn given_shell_when_full_walkthrough_then_output_covers_all_commands() {
          /clear\n\
          /exit\n",
         &[],
-        &[("SHADI_OTEL_FILE", trace_file.to_str().unwrap())],
+        &[("POLIS_OTEL_FILE", trace_file.to_str().unwrap())],
     );
 
     out.assert_success()
@@ -724,7 +724,7 @@ fn given_attached_session_when_full_walkthrough_then_all_operations_succeed() {
     let out = run_shell_with_env(
         &input,
         &[],
-        &[("SHADI_OTEL_FILE", trace_file.to_str().unwrap())],
+        &[("POLIS_OTEL_FILE", trace_file.to_str().unwrap())],
     );
 
     out.assert_success()

@@ -28,10 +28,10 @@ fn backend_lines() -> Vec<String> {
     let mut lines = vec![format!("Backend: {selected}")];
 
     if selected == "onepassword" {
-        if let Ok(vault) = std::env::var("SHADI_OP_VAULT") {
+        if let Ok(vault) = std::env::var("POLIS_OP_VAULT") {
             lines.push(format!("Vault:   {vault}"));
         }
-        if let Ok(account) = std::env::var("SHADI_OP_ACCOUNT") {
+        if let Ok(account) = std::env::var("POLIS_OP_ACCOUNT") {
             lines.push(format!("Account: {account}"));
         }
     } else {
@@ -60,10 +60,10 @@ fn keyring_lines(config: &polis_secrets::platform::KeyringConfig) -> Vec<String>
             format!("Password file: {}", password_file.display()),
         ],
         KeyringConfig::NotConfigured => {
-            vec!["Type:    not configured (SHADI_KEYRING_PASSWORD_FILE is unset)".to_string()]
+            vec!["Type:    not configured (POLIS_KEYRING_PASSWORD_FILE is unset)".to_string()]
         }
         KeyringConfig::Misconfigured => vec![
-            "Type:    misconfigured (SHADI_KEYRING_PATH, SHADI_KEYRING_PASSWORD_FILE and HOME \
+            "Type:    misconfigured (POLIS_KEYRING_PATH, POLIS_KEYRING_PASSWORD_FILE and HOME \
              must be absolute paths)"
                 .to_string(),
         ],
@@ -279,13 +279,13 @@ mod tests {
     #[test]
     fn secrets_backend_1password_variant() {
         let _guard = crate::lock_test_env();
-        std::env::set_var("SHADI_SECRET_BACKEND", "onepassword");
-        std::env::set_var("SHADI_OP_VAULT", "test-vault");
-        std::env::set_var("SHADI_OP_ACCOUNT", "test-account");
+        std::env::set_var("POLIS_SECRET_BACKEND", "onepassword");
+        std::env::set_var("POLIS_OP_VAULT", "test-vault");
+        std::env::set_var("POLIS_OP_ACCOUNT", "test-account");
         let lines = backend_lines();
-        std::env::remove_var("SHADI_SECRET_BACKEND");
-        std::env::remove_var("SHADI_OP_VAULT");
-        std::env::remove_var("SHADI_OP_ACCOUNT");
+        std::env::remove_var("POLIS_SECRET_BACKEND");
+        std::env::remove_var("POLIS_OP_VAULT");
+        std::env::remove_var("POLIS_OP_ACCOUNT");
         assert_eq!(lines[0], "Backend: onepassword");
         assert!(lines.iter().any(|l| l == "Vault:   test-vault"), "{lines:?}");
         assert!(lines.iter().any(|l| l == "Account: test-account"), "{lines:?}");
@@ -295,12 +295,12 @@ mod tests {
     #[test]
     fn secrets_backend_unset_platform_or_op_alias_is_platform() {
         let _guard = crate::lock_test_env();
-        std::env::remove_var("SHADI_SECRET_BACKEND");
+        std::env::remove_var("POLIS_SECRET_BACKEND");
         assert_eq!(backend_lines()[0], "Backend: platform");
         for value in ["platform", "op"] {
-            std::env::set_var("SHADI_SECRET_BACKEND", value);
+            std::env::set_var("POLIS_SECRET_BACKEND", value);
             let lines = backend_lines();
-            std::env::remove_var("SHADI_SECRET_BACKEND");
+            std::env::remove_var("POLIS_SECRET_BACKEND");
             assert_eq!(lines[0], "Backend: platform");
         }
     }

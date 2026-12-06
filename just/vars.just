@@ -1,4 +1,4 @@
-SHADI_OP_ACCOUNT := env_var_or_default("SHADI_OP_ACCOUNT", "my.1password.com")
+POLIS_OP_ACCOUNT := env_var_or_default("POLIS_OP_ACCOUNT", "my.1password.com")
 
 shadi_tmp_dir := env_var_or_default("SHADI_TMP_DIR", "./.tmp")
 operator_agent_id_override := env_var_or_default("SHADI_OPERATOR_AGENT_ID", "")

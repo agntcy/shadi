@@ -29,7 +29,7 @@ pub(crate) fn resolve_trace_file(cli_path: Option<PathBuf>) -> PathBuf {
     if let Some(path) = cli_path {
         return path;
     }
-    if let Ok(path) = std::env::var("SHADI_OTEL_FILE") {
+    if let Ok(path) = std::env::var("POLIS_OTEL_FILE") {
         if !path.trim().is_empty() {
             return PathBuf::from(path);
         }

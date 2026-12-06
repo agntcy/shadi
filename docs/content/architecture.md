@@ -85,7 +85,7 @@ The system can be read as four presentation layers:
 - **OS keystores**: Keychain (macOS/iOS), DPAPI/CNG (Windows), Keystore (Android),
   an encrypted keyring file (Linux).
 - **1Password backend** (optional): Cross-platform secret storage via the `op` CLI.
-  Enabled with the `onepassword` Cargo feature and `SHADI_SECRET_BACKEND=onepassword`.
+  Enabled with the `onepassword` Cargo feature and `POLIS_SECRET_BACKEND=onepassword`.
   Supports team/shared vaults and headless CI via `OP_SERVICE_ACCOUNT_TOKEN`.
 - **Access control**: Secrets are accessed only after DID/VC verification.
 - **Memory safety**: Secrets are wrapped in `SecretBytes` and zeroized on drop.
