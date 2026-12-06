@@ -52,9 +52,9 @@ By default `shadictl` uses the platform store: the macOS keychain on macOS, the 
 
 | Env var | Description | Default |
 |---------|-------------|---------|
-| `SHADI_SECRET_BACKEND` | Backend selection: `platform` or `onepassword`, the same on every platform | `platform` |
-| `SHADI_OP_VAULT` | 1Password vault name | `shadi` |
-| `SHADI_OP_ACCOUNT` | 1Password account (for multi-account setups) | auto |
+| `POLIS_SECRET_BACKEND` | Backend selection: `platform` or `onepassword`, the same on every platform | `platform` |
+| `POLIS_OP_VAULT` | 1Password vault name | `shadi` |
+| `POLIS_OP_ACCOUNT` | 1Password account (for multi-account setups) | auto |
 
 The 1Password backend requires the `op` CLI to be installed and authenticated.
 

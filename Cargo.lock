@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "agntcy-polis-secrets"
-version = "0.5.2"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23f64a28f2c8f5e3669f38223f2741bc746770dd3e2a07f98bdbf673f892c216"
+checksum = "c456012e87f44738ae67324db588047809997a96da3dbb198e0c4ae73c48a27e"
 dependencies = [
  "base64",
  "rusqlite",
@@ -19,9 +19,9 @@ dependencies = [
 
 [[package]]
 name = "agntcy-polis-telemetry"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bf3f32180ae78ae897a3288b3e4c8777fa767dae8142159572219e8ac426bd58"
+checksum = "a9be8fc0189d160687718ed704c4624d42e0fe5bcffdea1898c68799ca5b0d15"
 dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",

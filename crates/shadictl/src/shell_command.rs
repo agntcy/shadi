@@ -159,7 +159,7 @@ their associated key names, actions, and constraints."),
 Usage: /secrets backend
 
 Show the current secret backend configuration.
-Reads SHADI_SECRET_BACKEND, SHADI_OP_VAULT, and SHADI_OP_ACCOUNT
+Reads POLIS_SECRET_BACKEND, POLIS_OP_VAULT, and POLIS_OP_ACCOUNT
 environment variables."),
     ("/history", "\
 Usage: /history [--limit N] [--grep PATTERN]

@@ -2013,7 +2013,7 @@
         let resolved = resolve_trace_file(Some(cli_path.clone()));
         assert_eq!(resolved, cli_path);
 
-        std::env::remove_var("SHADI_OTEL_FILE");
+        std::env::remove_var("POLIS_OTEL_FILE");
     }
 
     #[test]
@@ -2021,12 +2021,12 @@
         let _guard = trace_env_lock();
         let dir = temp_dir();
         let env_path = dir.path().join("env-trace.jsonl");
-        std::env::set_var("SHADI_OTEL_FILE", env_path.to_string_lossy().to_string());
+        std::env::set_var("POLIS_OTEL_FILE", env_path.to_string_lossy().to_string());
 
         let resolved = resolve_trace_file(None);
         assert_eq!(resolved, env_path);
 
-        std::env::remove_var("SHADI_OTEL_FILE");
+        std::env::remove_var("POLIS_OTEL_FILE");
     }
 
     #[test]
@@ -2094,7 +2094,7 @@
     #[test]
     fn resolve_trace_file_defaults_when_unset() {
         let _guard = trace_env_lock();
-        std::env::remove_var("SHADI_OTEL_FILE");
+        std::env::remove_var("POLIS_OTEL_FILE");
         let resolved = resolve_trace_file(None);
         assert_eq!(resolved, PathBuf::from(".shadi/traces.jsonl"));
     }
