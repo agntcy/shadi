@@ -7,6 +7,12 @@ workspace-wide view of each release.
 
 ## [Unreleased]
 
+## [0.6.0](https://github.com/agntcy/shadi/compare/agntcy-shadi-cli-v0.5.0...agntcy-shadi-cli-v0.6.0) - 2026-12-06
+
+### Added
+
+- [**breaking**] adopt polis 0.6 and read its POLIS_ variables ([#692](https://github.com/agntcy/shadi/pull/692))
+
 ## [0.5.0](https://github.com/agntcy/shadi/compare/agntcy-shadi-cli-v0.4.0...agntcy-shadi-cli-v0.5.0) - 2026-12-04
 
 ### Fixed
