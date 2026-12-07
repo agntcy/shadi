@@ -62,7 +62,9 @@ jobs:
       - name: Build docs
         run: just docs-build
         env:
-          MKDOCS_SITE_URL: https://agntcy.github.io/shadi/
+          # The site is served from the custom domain root. A /shadi/ path here
+          # breaks the 404 page, which uses absolute asset URLs.
+          MKDOCS_SITE_URL: https://shadi.agntcy.org/
       - name: Configure Pages
         if: ${{ github.event_name != 'pull_request' }}
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
