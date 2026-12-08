@@ -4,31 +4,31 @@
 class Shadictl < Formula
   desc "Command-line interface for SHADI policy, secrets, memory, and sandboxing."
   homepage "https://github.com/agntcy/shadi"
-  version "0.4.0"
+  version "0.6.0"
   license "Apache-2.0"
   head "https://github.com/agntcy/shadi.git", branch: "main"
 
   on_macos do
     on_arm do
-      url "https://github.com/agntcy/shadi/releases/download/agntcy-shadi-cli-v0.4.0/shadictl-v0.4.0-aarch64-apple-darwin.tar.gz"
-      sha256 "e677df9b0843d497ddb498b80e6d6359d30d1758737c06ee9792ac148d2ce50c"
+      url "https://github.com/agntcy/shadi/releases/download/agntcy-shadi-cli-v0.6.0/shadictl-v0.6.0-aarch64-apple-darwin.tar.gz"
+      sha256 "df0b4ec8e93e398e925578d6a149a3b4b81792f4bde9f19bb7f9d0064dca3dc1"
     end
 
     on_intel do
-      url "https://github.com/agntcy/shadi/releases/download/agntcy-shadi-cli-v0.4.0/shadictl-v0.4.0-x86_64-apple-darwin.tar.gz"
-      sha256 "acfe3881e57c4c74546eaa279c576121594c0f99eb65ec90870a4b427055217c"
+      url "https://github.com/agntcy/shadi/releases/download/agntcy-shadi-cli-v0.6.0/shadictl-v0.6.0-x86_64-apple-darwin.tar.gz"
+      sha256 "89f1cf4eda57b04394c1efbb91d38043107659b44ca3e44d06dd815196da56f8"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/agntcy/shadi/releases/download/agntcy-shadi-cli-v0.4.0/shadictl-v0.4.0-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "a746852894f061eb4036b72135f9e26c51b2a47245d180d4b3504d55e1d5ad19"
+      url "https://github.com/agntcy/shadi/releases/download/agntcy-shadi-cli-v0.6.0/shadictl-v0.6.0-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "dd18b1041a90eb9a24dbf378c11daf202c5631f7445614b4fb8fbbc923d705ee"
     end
 
     on_intel do
-      url "https://github.com/agntcy/shadi/releases/download/agntcy-shadi-cli-v0.4.0/shadictl-v0.4.0-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "03299775aa9ddcde773a672f23326560a62d4e4d34db8edfbdf6c38adec4164f"
+      url "https://github.com/agntcy/shadi/releases/download/agntcy-shadi-cli-v0.6.0/shadictl-v0.6.0-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "393582368bcae78d3c1201d8a03749cdcbeff74365873b75cd9158dbd3d6a09d"
     end
 
     depends_on "patchelf" => :build
