@@ -124,8 +124,8 @@ The system can be read as four presentation layers:
 
 Not here. Reaching an agent on another host, group sessions with MLS, and the
 epoch-disciplined coordination runtime are
-[agentbridge](https://github.com/agntcy/agentbridge)'s, and the DID identity
-they authenticate with is [polis](https://github.com/agntcy/polis)'s.
+[agentbridge](https://github.com/a2aproject/agentbridge)'s, and the DID identity
+they authenticate with is [polis](https://github.com/a2aproject/polis)'s.
 
 SHADI's part is confinement: a listener that exposes a local tool refuses to
 start unless the kernel already blocks its network, and `shadictl --net-block`
@@ -147,7 +147,7 @@ delivery, and the prompt-injection boundary, see
     **Secrets layer**
 
     `shadictl` takes this from the published `agntcy-polis-secrets`; the
-    sources live in [polis](https://github.com/agntcy/polis).
+    sources live in [polis](https://github.com/a2aproject/polis).
 
     - `crates/polis_secrets/src/lib.rs`: `SecretStore` trait, errors, and default store.
     - `crates/polis_secrets/src/agent.rs`: `AgentSecretAccess` gates reads/writes on verification.
@@ -197,4 +197,4 @@ The CLI combines profile defaults, policy file settings, and explicit flags:
 - Review the full threat model, secret-delivery rationale, and residual risks in [Security Notes](security.md).
 - Put this into practice with [Sandbox and Policies](sandbox.md) and the [CLI Reference](cli.md).
 - Integrate into an agent or app via the [API Guide](api_integration.md).
-- See the coordination runtime and the A2A interconnect in [agentbridge](https://github.com/agntcy/agentbridge).
+- See the coordination runtime and the A2A interconnect in [agentbridge](https://github.com/a2aproject/agentbridge).

@@ -239,4 +239,4 @@ Rust APIs return `SecretError`:
 
 - See the full flag/command reference in the [CLI Reference](cli.md).
 - Review sandbox profiles and policy files in [Sandbox and Policies](sandbox.md).
-- Connect agents to each other with [agentbridge](https://github.com/agntcy/agentbridge).
+- Connect agents to each other with [agentbridge](https://github.com/a2aproject/agentbridge).

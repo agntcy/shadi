@@ -1,17 +1,17 @@
 # Collaboration demos
 
 The demos that interconnect agents live in
-**[agentbridge](https://github.com/agntcy/agentbridge)**. They drive the
+**[agentbridge](https://github.com/a2aproject/agentbridge)**. They drive the
 `agentbridge` CLI, not `shadictl`, which is sandboxing-only since
 [#649](https://github.com/agntcy/shadi/issues/649).
 
 | Demo | Now at |
 |---|---|
-| Secure Agent Group | [`demos/did-agent-group.md`](https://github.com/agntcy/agentbridge/blob/main/docs/content/demos/did-agent-group.md) |
-| Agent Directory Discovery | [`demos/dir-group-discovery.md`](https://github.com/agntcy/agentbridge/blob/main/docs/content/demos/dir-group-discovery.md) |
-| Runtime Discovery | [`demos/dir-runtime-discovery.md`](https://github.com/agntcy/agentbridge/blob/main/docs/content/demos/dir-runtime-discovery.md) |
-| A2A unicast | [`demos/a2a-grpc.md`](https://github.com/agntcy/agentbridge/blob/main/docs/content/demos/a2a-grpc.md) |
-| Round-robin Rust | [`demos/collab-rust.md`](https://github.com/agntcy/agentbridge/blob/main/docs/content/demos/collab-rust.md) |
+| Secure Agent Group | [`demos/did-agent-group.md`](https://github.com/a2aproject/agentbridge/blob/main/docs/content/demos/did-agent-group.md) |
+| Agent Directory Discovery | [`demos/dir-group-discovery.md`](https://github.com/a2aproject/agentbridge/blob/main/docs/content/demos/dir-group-discovery.md) |
+| Runtime Discovery | [`demos/dir-runtime-discovery.md`](https://github.com/a2aproject/agentbridge/blob/main/docs/content/demos/dir-runtime-discovery.md) |
+| A2A unicast | [`demos/a2a-grpc.md`](https://github.com/a2aproject/agentbridge/blob/main/docs/content/demos/a2a-grpc.md) |
+| Round-robin Rust | [`demos/collab-rust.md`](https://github.com/a2aproject/agentbridge/blob/main/docs/content/demos/collab-rust.md) |
 
 ## SHADI's part in them
 

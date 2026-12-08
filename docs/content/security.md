@@ -17,13 +17,13 @@ shelling out to `gpg`.
 ## Identity is polis's
 
 Deriving an agent key from a human identity, naming it as a `did:key`, and
-verifying that derivation are [polis](https://github.com/agntcy/polis)'s, and
+verifying that derivation are [polis](https://github.com/a2aproject/polis)'s, and
 so is the reasoning about what those proofs do and do not establish. SHADI
 consumes a verified identity; it does not produce one.
 
 Admitting remote peers over SLIM, and the auth layering that separates "may
 this process join the mesh" from "which agent is speaking", are
-[agentbridge](https://github.com/agntcy/agentbridge)'s.
+[agentbridge](https://github.com/a2aproject/agentbridge)'s.
 
 What follows is SHADI's own part: where secrets live on this host, how they
 reach a process, and what the sandbox stops.
@@ -260,4 +260,4 @@ launch a child tool rather than directly hold the credential.
 
 - See the high-level system model in [Architecture](architecture.md).
 - Put this into practice with [Sandbox and Policies](sandbox.md).
-- Review agentbridge's threat model in [its security notes](https://github.com/agntcy/agentbridge/blob/main/docs/content/security.md).
+- Review agentbridge's threat model in [its security notes](https://github.com/a2aproject/agentbridge/blob/main/docs/content/security.md).

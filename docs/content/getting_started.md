@@ -132,7 +132,7 @@ access on verified sessions.
 
 === "Derive an Agent Identity"
 
-    Identity moved to [polis](https://github.com/agntcy/polis), so this one
+    Identity moved to [polis](https://github.com/a2aproject/polis), so this one
     is `polisctl`:
 
     ```bash
@@ -156,7 +156,7 @@ After the first successful sandboxed command, choose the track that matches your
 - Run the end-to-end local demo: [Operations](operations.md)
 - Integrate SHADI into an agent or app: [API Guide](api_integration.md)
 - Review the system model before deploying: [Architecture](architecture.md)
-- Coordinate a team of agents: [agentbridge](https://github.com/agntcy/agentbridge)
+- Coordinate a team of agents: [agentbridge](https://github.com/a2aproject/agentbridge)
 
 ## Recommended Reading Order
 
@@ -166,5 +166,5 @@ If you want a practical progression through the docs, use this sequence:
 2. [Sandbox and Policies](sandbox.md)
 3. [Operations](operations.md)
 4. [Security Notes](security.md)
-5. [agentbridge](https://github.com/agntcy/agentbridge)
+5. [agentbridge](https://github.com/a2aproject/agentbridge)
 6. [CLI Reference](cli.md)

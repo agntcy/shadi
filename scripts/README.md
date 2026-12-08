@@ -3,7 +3,7 @@
 ## Quickstart
 
 The SLIM node and the group demos moved to
-[agentbridge](https://github.com/agntcy/agentbridge) when `shadictl` became
+[agentbridge](https://github.com/a2aproject/agentbridge) when `shadictl` became
 sandboxing-only ([#649](https://github.com/agntcy/shadi/issues/649)) — start a
 node with `agentbridge slim start-node` there. What remains here are the
 coverage and packaging helpers, plus the shared environment below.

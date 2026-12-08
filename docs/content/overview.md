@@ -15,7 +15,7 @@ OS-level sandboxing, encrypted local memory, and secure transport.
 - Integrating into an agent or app? Start with the [API Guide](api_integration.md).
 - Looking for flags and commands? See the [CLI Reference](cli.md).
 - Connecting agents across hosts, or coordinating a team of them? That is
-  [agentbridge](https://github.com/agntcy/agentbridge)'s job now.
+  [agentbridge](https://github.com/a2aproject/agentbridge)'s job now.
 
 ## Why SHADI
 
@@ -32,12 +32,12 @@ Each layer builds on the previous one to reduce blast radius and make behavior
 auditable. SHADI enforces the middle three on this host; the first and last are
 supplied by its sibling projects.
 
-1. **Verified Identity** ([polis](https://github.com/agntcy/polis)):
+1. **Verified Identity** ([polis](https://github.com/a2aproject/polis)):
    deterministic human-to-agent derivation with provenance checks.
 2. **Secrets Gate**: keychain-backed secrets with optional 1Password integration.
 3. **Kernel Sandbox**: OS-enforced policies with portable profiles and JSON policy support.
 4. **Encrypted Memory**: SQLCipher-backed local state for agent memory.
-5. **Secure Transport** ([agentbridge](https://github.com/agntcy/agentbridge)):
+5. **Secure Transport** ([agentbridge](https://github.com/a2aproject/agentbridge)):
    DID-authenticated, MLS-encrypted messaging via SLIM and A2A.
 
 ## Architecture Snapshot
@@ -59,7 +59,7 @@ SHADI presents the runtime as four product layers:
 - Example agents and demos under `examples/`.
 
 Coordinating a team of agents, secure agent groups and the MAS runtime are
-[agentbridge](https://github.com/agntcy/agentbridge)'s.
+[agentbridge](https://github.com/a2aproject/agentbridge)'s.
 
 ## Runtime Model (At a Glance)
 
