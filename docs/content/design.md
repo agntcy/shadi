@@ -13,8 +13,8 @@ Platform-specific secret backends live in polis, under
 ## What moved out
 
 The split is done. Identity, trust policy and credentials are
-[polis](https://github.com/agntcy/polis); the bridge, MAS, A2A and the SLIM
-transport are [agentbridge](https://github.com/agntcy/agentbridge). Each
+[polis](https://github.com/a2aproject/polis); the bridge, MAS, A2A and the SLIM
+transport are [agentbridge](https://github.com/a2aproject/agentbridge). Each
 repository publishes its own crates.
 
 | Was | Is now | Repository |

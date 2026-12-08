@@ -369,7 +369,7 @@ the identity crates in [#648](https://github.com/agntcy/shadi/issues/648).
 | `shadictl verify-agent-identity` | `polisctl verify-agent-identity` |
 | `shadictl credential …` | `polisctl credential …` |
 
-See [polis](https://github.com/agntcy/polis) for the full reference.
+See [polis](https://github.com/a2aproject/polis) for the full reference.
 `shadictl put-key` stays here: it stores a key in the SHADI secret store
 without deriving one.
 
@@ -444,5 +444,5 @@ cargo run -p agntcy-shadi-cli -- memory delete \
 
 - Walk through a full example in [Sandbox and Policies](sandbox.md) or the [Secure Agent Group Demo](demos/collaboration-demos.md).
 - Try the discovery-driven equivalent in the [Agent Directory Discovery Demo](demos/collaboration-demos.md).
-- Coordination runtime and the `agentbridge` CLI: [agentbridge](https://github.com/agntcy/agentbridge).
+- Coordination runtime and the `agentbridge` CLI: [agentbridge](https://github.com/a2aproject/agentbridge).
 - See the underlying security model in [Security Notes](security.md).

@@ -15,7 +15,7 @@ node this host admits. It does not control a remote agent's process, files,
 or sandbox — only what runs here.
 
 Reaching agents on *other* hosts is
-[AgentBridge](https://github.com/agntcy/agentbridge)'s job, and it is its own
+[AgentBridge](https://github.com/a2aproject/agentbridge)'s job, and it is its own
 project now: it builds, releases and documents its own crates, CLI and
 installers. This page covers `shadictl` only.
 
@@ -27,11 +27,11 @@ nothing *this* repository publishes has been renamed or moved.
 
 - **shadi** keeps the host side: the sandbox, `shadictl`, and encrypted local
   memory.
-- [**polis**](https://github.com/agntcy/polis) has taken identity and trust —
+- [**polis**](https://github.com/a2aproject/polis) has taken identity and trust —
   `did:key` identities, trust policy, credentials and the secret store — and
   `polisctl` now carries the commands that used to live in `shadictl`. Its
   crates are published as `agntcy-polis-*`, and `shadictl` depends on them.
-- [**agentbridge**](https://github.com/agntcy/agentbridge) has taken the
+- [**agentbridge**](https://github.com/a2aproject/agentbridge) has taken the
   interconnect: the bridge, MAS, A2A and the SLIM transport, including
   `agentbridge slim`. Its crates are renamed `agntcy-agentbridge-*` and it
   releases them itself.
@@ -48,15 +48,15 @@ a way to pass work to agents that are not on that host.
 - Verify who a local agent is before releasing secrets on this machine.
 - Constrain what a local process can read, write, execute, and reach.
 - Keep this host's memory encrypted at rest.
-- Reach agents on other hosts over A2A ([agentbridge](https://github.com/agntcy/agentbridge)), not ad-hoc pipes.
+- Reach agents on other hosts over A2A ([agentbridge](https://github.com/a2aproject/agentbridge)), not ad-hoc pipes.
 - Audit local changes with snapshots and runtime inspection tools.
 
 ## What You Get
 
 - [`shadictl`](https://agntcy.github.io/shadi/cli/#shadictl-shadi): the main CLI for policy, sandbox execution, secrets, memory, and shell control. Identity and credential commands are `polisctl`'s now.
-- [`agentbridge`](https://github.com/agntcy/agentbridge): the A2A interconnect across hosts — coding CLIs (Claude Code, Copilot, Codex, Cursor Agent) are the flagship peers. Developed, built and released there.
+- [`agentbridge`](https://github.com/a2aproject/agentbridge): the A2A interconnect across hosts — coding CLIs (Claude Code, Copilot, Codex, Cursor Agent) are the flagship peers. Developed, built and released there.
 - [`shadi_sandbox`](https://agntcy.github.io/shadi/architecture/#sandbox-layer): OS-enforced sandbox policy.
-- [`agntcy-polis-secrets`](https://github.com/agntcy/polis): keychain-backed secret storage and verification gates, consumed from crates.io.
+- [`agntcy-polis-secrets`](https://github.com/a2aproject/polis): keychain-backed secret storage and verification gates, consumed from crates.io.
 - [`shadi_memory`](https://agntcy.github.io/shadi/architecture/#memory-layer): SQLCipher-backed local memory.
 
 ## Install the CLI
@@ -91,7 +91,7 @@ carries prebuilt archives for Linux (`x86_64` and `aarch64`), macOS (`arm64` and
 the source build flow below.
 
 Installing the `agentbridge` CLI is documented in
-[agentbridge](https://github.com/agntcy/agentbridge), which builds and
+[agentbridge](https://github.com/a2aproject/agentbridge), which builds and
 publishes its own archives, formula and WinGet manifest.
 
 ## Quick Start
@@ -104,8 +104,8 @@ cargo test
 ## Learn More
 
 - Start here: [Getting Started](https://agntcy.github.io/shadi/getting_started/)
-- Agent interconnect: [AgentBridge](https://github.com/agntcy/agentbridge)
-- Token-passing coding demo: [Round-robin Rust](https://agntcy.github.io/agentbridge/demos/collab-rust/)
+- Agent interconnect: [AgentBridge](https://github.com/a2aproject/agentbridge)
+- Token-passing coding demo: [Round-robin Rust](https://a2aproject.github.io/agentbridge/demos/collab-rust/)
 - System model: [Architecture](https://agntcy.github.io/shadi/architecture/)
 - Security model: [Security Notes](https://agntcy.github.io/shadi/security/)
 - CLI reference: [CLI Reference](https://agntcy.github.io/shadi/cli/)
