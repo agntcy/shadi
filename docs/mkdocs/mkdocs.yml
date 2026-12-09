@@ -85,6 +85,8 @@ nav:
       - Sandbox and Policies: sandbox.md
       - Operations: operations.md
       - Telemetry: telemetry.md
+  - Demos:
+      - Change a running sandbox's policy: demos/live-policy.md
   - Integrations:
       - API Guide: api_integration.md
       - Mobile: mobile_integration.md
