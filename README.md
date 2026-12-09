@@ -110,7 +110,7 @@ cargo test
 - Security model: [Security Notes](https://agntcy.github.io/shadi/security/)
 - CLI reference: [CLI Reference](https://agntcy.github.io/shadi/cli/)
 - Sandbox and policy details: [Sandbox and Policies](https://agntcy.github.io/shadi/sandbox/)
-- Shell and demo workflows: [examples/shell_demo/README.md](examples/shell_demo/README.md)
+- Demo: [Change a running sandbox's policy](docs/content/demos/live-policy.md)
 
 ## Contributing
 

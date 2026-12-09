@@ -419,17 +419,18 @@ Each axis of a policy patch returns one of:
 
 | Status | Meaning |
 | --- | --- |
-| `applied` | Change took effect immediately (command allow/block lists). |
-| `pending_restart` | Change is staged but requires a process restart to take effect (filesystem paths, network rules). |
+| `applied` | Change took effect immediately (command allow/block lists, network allowlist). |
+| `pending_restart` | Change is staged, and `shadictl` restarts the process to apply it (filesystem paths). |
 | `unchanged` | No change was requested for this axis. |
 | `rejected` | The change was invalid or denied. |
 
 !!! warning "Platform limitations"
 
     macOS Seatbelt profiles are compiled once at process launch via `sandbox_init`.
-    Filesystem and network rules **cannot** be widened at runtime. These axes are
-    staged (reported as `pending_restart`) and require relaunching the agent with
-    the updated policy to take effect.
+    Filesystem and network rules **cannot** be widened at runtime. Filesystem
+    changes are staged (reported as `pending_restart`), and `shadictl` relaunches
+    the agent with the updated policy. Network allowlist changes go to the proxy
+    `--watch-policy` starts, so they apply at once.
 
     Command allow/block lists are enforced in user space by `shadictl` and can
     always be updated immediately.

@@ -1,6 +1,4 @@
 {
   "allow": ["."],
-  "read": ["/usr/local", "/usr/bin", "/usr/lib", "/bin", "/Library", "/private/etc/ssl"],
-  "block_command": ["rm", "sudo", "wget"],
   "net_block": true
 }
