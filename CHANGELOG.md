@@ -7,6 +7,14 @@ workspace-wide view of each release.
 
 ## [Unreleased]
 
+## [0.6.1](https://github.com/agntcy/shadi/compare/agntcy-shadi-cli-v0.6.0...agntcy-shadi-cli-v0.6.1) - 2026-12-09
+
+### Fixed
+
+- *(deps)* update patch and minor ([#698](https://github.com/agntcy/shadi/pull/698))
+- *(shadictl)* enable the windows-sys Win32_System_IO feature WriteFile needs ([#703](https://github.com/agntcy/shadi/pull/703))
+- *(sandbox)* let a macOS write grant resolve a symlinked path ([#710](https://github.com/agntcy/shadi/pull/710))
+
 ## [0.6.0](https://github.com/agntcy/shadi/compare/agntcy-shadi-cli-v0.5.0...agntcy-shadi-cli-v0.6.0) - 2026-12-06
 
 ### Added
