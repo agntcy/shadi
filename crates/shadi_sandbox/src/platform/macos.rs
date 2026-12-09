@@ -246,6 +246,18 @@ pub(crate) fn build_profile(policy: &SandboxPolicy) -> Result<String, SandboxErr
             rules.push(format!(
                 "(allow file-write* file-map-executable (subpath \"{s}\"))"
             ));
+            // Resolving a symlinked spelling such as `/tmp` stats the path
+            // itself, so unlike a read grant this starts at `abs`.
+            let mut entry = Some(abs.as_path());
+            while let Some(p) = entry {
+                if p == std::path::Path::new("/") {
+                    break;
+                }
+                let Some(ps) = p.to_str() else { break; };
+                let ps = escape_profile_string(ps)?;
+                rules.push(format!("(allow file-read-metadata (literal \"{ps}\"))"));
+                entry = p.parent();
+            }
         }
     }
 
@@ -744,6 +756,22 @@ mod tests {
         assert!(profile.contains("(allow file-read* file-map-executable (subpath \"/private/tmp\"))"));
         assert!(profile.contains("(allow file-write* file-map-executable (subpath \"/tmp\"))"));
         assert!(profile.contains("(allow file-write* file-map-executable (subpath \"/private/tmp\"))"));
+    }
+
+    #[test]
+    fn write_tmp_resolves_the_symlink_without_reading_it() {
+        let policy = SandboxPolicy::new().allow_write_path("/tmp");
+        let profile = build_profile(&policy).unwrap();
+        for spelling in ["/tmp", "/private/tmp"] {
+            assert!(
+                profile.contains(&format!("(allow file-read-metadata (literal \"{spelling}\"))")),
+                "{profile}"
+            );
+            assert!(
+                !profile.contains(&format!("(allow file-read* file-map-executable (subpath \"{spelling}\"))")),
+                "{profile}"
+            );
+        }
     }
 
     #[test]
