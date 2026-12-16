@@ -46,6 +46,11 @@ tooling, but stops adding an implicit root read allowlist for `balanced` and
 `connected`. Add explicit `--read` or `--allow` paths when a workload needs
 extra filesystem access beyond the workspace.
 
+On Windows, `balanced` and `connected` add no read grant either. An
+AppContainer can already read the system folders that every app package can,
+such as `C:\Windows` and `C:\Program Files`, and granting the drive root
+would mean rewriting its DACL, which needs an administrator.
+
 How profile defaults, a policy file, and CLI overrides merge into the policy
 that's actually enforced before a process starts:
 
