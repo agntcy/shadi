@@ -81,13 +81,20 @@ On Windows, install `shadictl` with WinGet:
 winget install --id AGNTCY.shadictl -e
 ```
 
+Or use the install script, which installs the native x64 or ARM64 build:
+
+```powershell
+irm https://agntcy.github.io/shadi/install.ps1 | iex
+```
+
 For pinned versions, custom install paths, manual downloads, and signature
 checks, see [Install the CLI](https://agntcy.github.io/shadi/install/).
 
 The formula builds from the published `agntcy-shadi-cli` release tag, which also
 carries prebuilt archives for Linux (`x86_64` and `aarch64`), macOS (`arm64` and
-`x86_64`), and Windows (`x86_64`). For unreleased changes or any other host, use
-the source build flow below.
+`x86_64`), and Windows (`x86_64` and `aarch64`). Releases before the Windows
+`aarch64` build shipped only the `x86_64` Windows archive. For unreleased
+changes or any other host, use the source build flow below.
 
 Installing the `agentbridge` CLI is documented in
 [agentbridge](https://github.com/a2aproject/agentbridge), which builds and

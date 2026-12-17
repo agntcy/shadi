@@ -80,6 +80,9 @@ jobs:
           - name: Windows x86_64
             runner: windows-2025
             target: x86_64-pc-windows-msvc
+          - name: Windows arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
     name: ${{ matrix.name }}
     steps:
       - name: Checkout repository
@@ -152,10 +155,30 @@ jobs:
           # import libcrypto: a dynamic link here is a user who cannot start it.
           $exe = "${{ steps.metadata.outputs.binary_path }}"
           $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe))
-          $found = ([regex]::Matches($text, 'libcrypto-(\d+)-x64\.dll') |
+          $found = ([regex]::Matches($text, 'libcrypto-(\d+)-(?:x64|arm64)\.dll') |
             ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique) -join ","
           $mb = [math]::Round((Get-Item $exe).Length / 1MB, 1)
           Write-Host "$exe ${mb} MB, imports libcrypto major(s): $(if ($found) { $found } else { 'none' })"
           if ($found) {
-            throw "$exe imports libcrypto-$found-x64.dll; OpenSSL should be vendored on Windows"
+            throw "$exe imports libcrypto (major $found) dynamically; OpenSSL should be vendored on Windows"
           }
+
+      - name: Smoke test binary
+        if: needs.changes.outputs.workspace == 'true'
+        shell: bash
+        env:
+          BINARY: ${{ steps.metadata.outputs.binary_path }}
+        run: |
+          # Every leg builds natively, so the binary must at least start.
+          "$BINARY" --help
+
+      - name: Upload Windows arm64 archive
+        if: needs.changes.outputs.workspace == 'true' && matrix.target == 'aarch64-pc-windows-msvc'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.metadata.outputs.binary_name }}-${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 7

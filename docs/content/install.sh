@@ -119,7 +119,7 @@ resolve_release_tag() {
 }
 
 resolve_target() {
-  [[ "$(uname -s)" == "Linux" ]] || die "this installer only supports Linux hosts"
+  [[ "$(uname -s)" == "Linux" ]] || die "this installer only supports Linux hosts; on Windows use install.ps1 or winget, on macOS use Homebrew"
 
   case "$(uname -m)" in
     x86_64|amd64)
