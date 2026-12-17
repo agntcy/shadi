@@ -25,9 +25,6 @@ DEFAULT_OUTPUT_DIR = ROOT / "dist" / "winget"
 MANIFEST_VERSION = "1.12.0"
 PACKAGE_LOCALE = "en-US"
 PUBLISHER = "AGNTCY"
-WINDOWS_ARCHITECTURE = "x64"
-WINDOWS_TARGET = "x86_64-pc-windows-msvc"
-VCREDIST_DEPENDENCY = "Microsoft.VCRedist.2015+.x64"
 DOCS_URL = "https://agntcy.github.io/shadi"
 REPOSITORY_PATTERN = re.compile(
     r"^https://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+?)(?:\.git)?/?$"
@@ -39,9 +36,36 @@ PACKAGE_IDENTIFIER = "AGNTCY.shadictl"
 PACKAGE_NAME = "shadictl"
 MONIKER = "shadictl"
 BINARY_NAME = "shadictl"
-DEPENDENCIES = [VCREDIST_DEPENDENCY]
 USER_AGENT = "agntcy-release-tooling"
 TAGS = ["agent", "cli", "sandbox", "security"]
+
+
+@dataclass(frozen=True)
+class WindowsBuild:
+    architecture: str
+    target: str
+    dependency: str
+    # A release cut before the arm64 build existed carries only the x64
+    # archive, so an optional build is skipped when its asset is missing.
+    optional: bool = False
+
+
+WINDOWS_BUILDS = [
+    WindowsBuild("x64", "x86_64-pc-windows-msvc", "Microsoft.VCRedist.2015+.x64"),
+    WindowsBuild(
+        "arm64",
+        "aarch64-pc-windows-msvc",
+        "Microsoft.VCRedist.2015+.arm64",
+        optional=True,
+    ),
+]
+
+
+@dataclass(frozen=True)
+class ReleaseInstaller:
+    build: WindowsBuild
+    url: str
+    sha256: str
 
 
 @dataclass(frozen=True)
@@ -50,8 +74,7 @@ class ReleaseAssets:
     version: str
     release_date: str
     release_url: str
-    installer_url: str
-    installer_sha256: str
+    installers: tuple[ReleaseInstaller, ...]
 
 
 def parse_args() -> argparse.Namespace:
@@ -161,32 +184,38 @@ def resolve_release_assets(tag: str, repository_slug: str) -> ReleaseAssets:
         f"https://api.github.com/repos/{repository_slug}/releases/tags/{tag}"
     )
 
-    installer_name = f"{BINARY_NAME}-v{version}-{WINDOWS_TARGET}.zip"
-    checksum_name = f"{installer_name}.sha256"
+    assets = {
+        asset.get("name"): asset.get("browser_download_url")
+        for asset in release.get("assets", [])
+    }
 
-    installer_url = None
-    checksum_url = None
-    for asset in release.get("assets", []):
-        asset_name = asset.get("name")
-        asset_url = asset.get("browser_download_url")
-        if asset_name == installer_name:
-            installer_url = asset_url
-        elif asset_name == checksum_name:
-            checksum_url = asset_url
+    installers = []
+    for build in WINDOWS_BUILDS:
+        installer_name = f"{BINARY_NAME}-v{version}-{build.target}.zip"
+        checksum_name = f"{installer_name}.sha256"
+        installer_url = assets.get(installer_name)
+        checksum_url = assets.get(checksum_name)
 
-    if installer_url is None:
-        raise SystemExit(
-            f"release {tag} does not contain the expected Windows asset {installer_name}"
+        if installer_url is None:
+            if build.optional:
+                continue
+            raise SystemExit(
+                f"release {tag} does not contain the expected Windows asset {installer_name}"
+            )
+
+        if checksum_url is not None:
+            checksum_lines = [
+                line.strip() for line in fetch_text(checksum_url).splitlines() if line.strip()
+            ]
+            if not checksum_lines:
+                raise SystemExit(f"checksum asset {checksum_name} is empty")
+            installer_sha256 = checksum_lines[0].split()[0].upper()
+        else:
+            installer_sha256 = sha256_for_url(installer_url)
+
+        installers.append(
+            ReleaseInstaller(build=build, url=installer_url, sha256=installer_sha256)
         )
-
-    if checksum_url is not None:
-        checksum_text = fetch_text(checksum_url)
-        checksum_lines = [line.strip() for line in checksum_text.splitlines() if line.strip()]
-        if not checksum_lines:
-            raise SystemExit(f"checksum asset {checksum_name} is empty")
-        installer_sha256 = checksum_lines[0].split()[0].upper()
-    else:
-        installer_sha256 = sha256_for_url(installer_url)
 
     release_date = release.get("published_at") or release.get("created_at")
     if release_date is None:
@@ -197,8 +226,7 @@ def resolve_release_assets(tag: str, repository_slug: str) -> ReleaseAssets:
         version=version,
         release_date=release_date[:10],
         release_url=release["html_url"],
-        installer_url=installer_url,
-        installer_sha256=installer_sha256,
+        installers=tuple(installers),
     )
 
 
@@ -260,14 +288,23 @@ def render_default_locale_manifest(
 
 
 def render_installer_manifest(release_assets: ReleaseAssets) -> str:
-    relative_file_path = (
-        f"{BINARY_NAME}-v{release_assets.version}-{WINDOWS_TARGET}\\{BINARY_NAME}.exe"
-    )
-    if DEPENDENCIES:
-        entries = "".join(f"  - PackageIdentifier: {name}\n" for name in DEPENDENCIES)
-        dependency_block = f"Dependencies:\n  PackageDependencies:\n{entries}"
-    else:
-        dependency_block = ""
+    entries = []
+    for installer in release_assets.installers:
+        relative_file_path = (
+            f"{BINARY_NAME}-v{release_assets.version}-{installer.build.target}"
+            f"\\{BINARY_NAME}.exe"
+        )
+        entries.append(
+            f"- Architecture: {installer.build.architecture}\n"
+            f"  InstallerUrl: {installer.url}\n"
+            f"  InstallerSha256: {installer.sha256}\n"
+            f"  NestedInstallerFiles:\n"
+            f"  - RelativeFilePath: {relative_file_path}\n"
+            f"    PortableCommandAlias: {MONIKER}\n"
+            f"  Dependencies:\n"
+            f"    PackageDependencies:\n"
+            f"    - PackageIdentifier: {installer.build.dependency}"
+        )
     manifest = textwrap.dedent(
         f"""\
         # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.{MANIFEST_VERSION}.schema.json
@@ -279,18 +316,13 @@ def render_installer_manifest(release_assets: ReleaseAssets) -> str:
         Commands:
         - {MONIKER}
         ReleaseDate: {release_assets.release_date}
-        __DEPENDENCIES__Installers:
-        - Architecture: {WINDOWS_ARCHITECTURE}
-          InstallerUrl: {release_assets.installer_url}
-          InstallerSha256: {release_assets.installer_sha256}
-          NestedInstallerFiles:
-          - RelativeFilePath: {relative_file_path}
-            PortableCommandAlias: {MONIKER}
+        Installers:
+        __INSTALLERS__
         ManifestType: installer
         ManifestVersion: {MANIFEST_VERSION}
         """
     )
-    return manifest.replace("__DEPENDENCIES__", dependency_block)
+    return manifest.replace("__INSTALLERS__", "\n".join(entries))
 
 
 def manifest_directory(output_dir: Path, version: str) -> Path:

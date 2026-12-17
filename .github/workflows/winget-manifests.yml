@@ -72,8 +72,21 @@ jobs:
 
 
   validate-winget-manifests:
+    name: Validate WinGet manifests (${{ matrix.arch }})
     needs: render-winget-manifests
-    runs-on: windows-2025
+    runs-on: ${{ matrix.runner }}
+    # The arm64 runner image may lack winget; report it without blocking publish.
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: x64
+            experimental: false
+          - runner: windows-11-arm
+            arch: arm64
+            experimental: true
     permissions:
       contents: read
     steps:
@@ -116,7 +129,7 @@ jobs:
           Assert-LastExit "winget install"
 
           $env:PATH = "$env:LOCALAPPDATA\Microsoft\WinGet\Links;$env:SystemRoot\System32;$env:SystemRoot"
-          foreach ($dll in @("libcrypto-3-x64.dll", "libcrypto-4-x64.dll")) {
+          foreach ($dll in @("libcrypto-3-x64.dll", "libcrypto-4-x64.dll", "libcrypto-3-arm64.dll", "libcrypto-4-arm64.dll")) {
             $hits = & where.exe $dll 2>$null
             $global:LASTEXITCODE = 0
             Write-Host "$dll -> $(if ($hits) { $hits -join '; ' } else { 'not found' })"

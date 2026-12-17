@@ -104,6 +104,20 @@ winget upgrade --id AGNTCY.shadictl -e
 `shadictl` needs nothing else installed: OpenSSL is built into the Windows
 binary, and the Visual C++ runtime it needs is declared as a WinGet dependency.
 
+Or use the install script, in Windows PowerShell 5.1 or PowerShell 7+. It
+downloads the release archive for your architecture (x64 or ARM64), verifies its
+SHA-256 checksum and installs `shadictl.exe` to
+`%LOCALAPPDATA%\Programs\shadictl`:
+
+```powershell
+irm https://agntcy.github.io/shadi/install.ps1 | iex
+```
+
+On ARM64 Windows the script installs the native build. Releases published
+before that build existed carry only the `x86_64` archive, so the script falls
+back to it, and ARM64 Windows runs it under emulation. It reads `SHADI_VERSION`
+and `SHADI_INSTALL_DIR` like the Linux installer.
+
 ## Next steps
 
 Once `shadictl` is installed, continue to [Getting Started](getting_started.md)

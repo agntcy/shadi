@@ -87,7 +87,7 @@ winget upgrade --id AGNTCY.shadictl -e
 
 The formula builds from the published `agntcy-shadi-cli` release tag, which also
 carries prebuilt archives for Linux (`x86_64` and `aarch64`), macOS (`arm64` and
-`x86_64`), and Windows (`x86_64`). For unreleased changes or any other host, use
+`x86_64`), and Windows (`x86_64` and `aarch64`). For unreleased changes or any other host, use
 the source build flow below.
 
 Installing the `agentbridge` CLI is documented in

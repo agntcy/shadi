@@ -162,3 +162,23 @@ jobs:
           if ($found) {
             throw "$exe imports libcrypto (major $found) dynamically; OpenSSL should be vendored on Windows"
           }
+
+      - name: Smoke test binary
+        if: needs.changes.outputs.workspace == 'true'
+        shell: bash
+        env:
+          BINARY: ${{ steps.metadata.outputs.binary_path }}
+        run: |
+          # Every leg builds natively, so the binary must at least start.
+          "$BINARY" --help
+
+      - name: Upload Windows arm64 archive
+        if: needs.changes.outputs.workspace == 'true' && matrix.target == 'aarch64-pc-windows-msvc'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.metadata.outputs.binary_name }}-${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 7
