@@ -1107,7 +1107,45 @@ fn windows_acl_journal_path() -> std::path::PathBuf {
     windows_acl_journal_dir().join(format!("rollback-{}-{}.json", std::process::id(), now))
 }
 
-/// Create the journal directory with a restrictive DACL (owner + SYSTEM only).
+/// The SID of the user this process runs as, in string form (`S-1-5-21-...`).
+#[cfg(target_os = "windows")]
+fn current_user_sid_string() -> Result<String, String> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree};
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let mut token = std::ptr::null_mut();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(format!("OpenProcessToken failed: {}", std::io::Error::last_os_error()));
+    }
+    let result = (|| {
+        let mut len = 0u32;
+        unsafe { GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len) };
+        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+        let ok = unsafe { GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len) };
+        if ok == 0 {
+            return Err(format!("GetTokenInformation failed: {}", std::io::Error::last_os_error()));
+        }
+        let user = unsafe { &*(buf.as_ptr() as *const TOKEN_USER) };
+        let mut text: *mut u16 = std::ptr::null_mut();
+        if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) } == 0 {
+            return Err(format!("ConvertSidToStringSidW failed: {}", std::io::Error::last_os_error()));
+        }
+        let value = unsafe {
+            let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+            let value = std::ffi::OsString::from_wide(std::slice::from_raw_parts(text, len));
+            LocalFree(text as *mut _);
+            value
+        };
+        Ok(value.to_string_lossy().into_owned())
+    })();
+    unsafe { CloseHandle(token) };
+    result
+}
+
+/// Create the journal directory with a restrictive DACL (current user + SYSTEM only).
 #[cfg(target_os = "windows")]
 fn ensure_journal_dir_restricted() -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
@@ -1124,11 +1162,9 @@ fn ensure_journal_dir_restricted() -> Result<(), String> {
     let dir = windows_acl_journal_dir();
     std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
 
-    // SDDL: owner full access + SYSTEM full access, deny everyone else.
-    // D:P(A;;FA;;;CO)(A;;FA;;;SY) means Protected DACL, Creator-Owner FA, SYSTEM FA.
-    // We use BA (Built-in Administrators) as a safer alternative to CO.
-    let sddl = "D:P(A;;FA;;;BA)(A;;FA;;;SY)";
-    let sddl_w: Vec<u16> = std::ffi::OsStr::new(sddl)
+    // Protected DACL: the current user and SYSTEM get full access, everyone else nothing.
+    let sddl = format!("D:P(A;;FA;;;{})(A;;FA;;;SY)", current_user_sid_string()?);
+    let sddl_w: Vec<u16> = std::ffi::OsStr::new(&sddl)
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
