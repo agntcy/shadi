@@ -14,7 +14,7 @@
 #                                    (default: %LOCALAPPDATA%\Programs\shadictl).
 #   SHADI_RELEASES_FEED_URL          Override the releases Atom feed URL used to
 #                                    resolve the latest version (tried first).
-#   SHADI_RELEASES_API_URL           Override the GitHub releases API URL used as
+#   SHADI_RELEASE_API_URL            Override the GitHub releases API URL used as
 #                                    a fallback to resolve the latest version.
 #   SHADI_RELEASE_DOWNLOAD_BASE_URL  Override the release asset download base URL.
 #   GITHUB_TOKEN                     Optional token used for the releases API call
@@ -60,7 +60,7 @@ function Install-Shadictl {
         $tag = "$releasePrefix$version"
     } else {
         $feedUrl = if ($env:SHADI_RELEASES_FEED_URL) { $env:SHADI_RELEASES_FEED_URL } else { "https://github.com/$repo/releases.atom" }
-        $apiUrl = if ($env:SHADI_RELEASES_API_URL) { $env:SHADI_RELEASES_API_URL } else { "https://api.github.com/repos/$repo/releases?per_page=100" }
+        $apiUrl = if ($env:SHADI_RELEASE_API_URL) { $env:SHADI_RELEASE_API_URL } else { "https://api.github.com/repos/$repo/releases?per_page=100" }
         $pattern = [regex]::Escape($releasePrefix) + '\d+\.\d+\.\d+'
         $tag = $null
 
