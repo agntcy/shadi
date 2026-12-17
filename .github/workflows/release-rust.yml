@@ -111,12 +111,7 @@ jobs:
     if: ${{ !cancelled() && needs.resolve-shadictl-release.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     permissions:
-      contents: write
-      # Needed for cosign's keyless signing: it exchanges this for a
-      # short-lived certificate tying the signature to this workflow run.
-      id-token: write
-      # actions/attest-build-provenance records how the archive was built.
-      attestations: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -194,6 +189,71 @@ jobs:
             --output-dir dist \
             --github-output "$GITHUB_OUTPUT"
 
+      # cosign has no Windows arm64 build, so nothing is signed here. Every archive is
+      # signed, attested and published by sign-shadictl-binaries on an x64 runner instead.
+      - name: Upload archive for signing
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-archive-${{ matrix.target }}
+          path: |
+            ${{ steps.package.outputs.archive_path }}
+            ${{ steps.package.outputs.checksum_path }}
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-shadictl-binaries:
+    name: Sign and publish release archive (${{ matrix.target }})
+    needs:
+      - resolve-shadictl-release
+      - release-shadictl-binaries
+    if: ${{ !cancelled() && needs.resolve-shadictl-release.result == 'success' && needs.release-shadictl-binaries.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # Needed for cosign's keyless signing: it exchanges this for a
+      # short-lived certificate tying the signature to this workflow run.
+      id-token: write
+      # actions/attest-build-provenance records how the archive was built.
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-gnu
+          - aarch64-unknown-linux-gnu
+          - aarch64-apple-darwin
+          - x86_64-apple-darwin
+          - x86_64-pc-windows-msvc
+          - aarch64-pc-windows-msvc
+    env:
+      RELEASE_TAG: ${{ needs.resolve-shadictl-release.outputs.release_tag }}
+    steps:
+      - name: Download release archive
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-archive-${{ matrix.target }}
+          path: dist
+
+      - name: Locate the archive and its checksum
+        id: package
+        shell: bash
+        run: |
+          archive=""
+          checksum=""
+          for file in dist/*; do
+            case "$file" in
+              *.sha256) checksum="$file" ;;
+              *) archive="$file" ;;
+            esac
+          done
+          if [ -z "$archive" ] || [ -z "$checksum" ]; then
+            echo "expected one archive and one .sha256 file in dist/" >&2
+            ls -l dist >&2
+            exit 1
+          fi
+          echo "archive_path=$archive" >> "$GITHUB_OUTPUT"
+          echo "checksum_path=$checksum" >> "$GITHUB_OUTPUT"
+
       - name: Install cosign
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
 
@@ -235,7 +295,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
-          gh release upload "${{ steps.metadata.outputs.release_tag }}" \
+          gh release upload "$RELEASE_TAG" \
             "${{ steps.package.outputs.archive_path }}" \
             "${{ steps.package.outputs.checksum_path }}" \
             "${{ steps.sign.outputs.bundle_path }}" \
@@ -248,7 +308,8 @@ jobs:
     needs:
       - resolve-shadictl-release
       - release-shadictl-binaries
-    if: ${{ !cancelled() && needs.resolve-shadictl-release.result == 'success' && needs.release-shadictl-binaries.result == 'success' }}
+      - sign-shadictl-binaries
+    if: ${{ !cancelled() && needs.resolve-shadictl-release.result == 'success' && needs.release-shadictl-binaries.result == 'success' && needs.sign-shadictl-binaries.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
@@ -270,7 +331,8 @@ jobs:
     needs:
       - resolve-shadictl-release
       - release-shadictl-binaries
-    if: ${{ !cancelled() && needs.resolve-shadictl-release.result == 'success' && needs.release-shadictl-binaries.result == 'success' }}
+      - sign-shadictl-binaries
+    if: ${{ !cancelled() && needs.resolve-shadictl-release.result == 'success' && needs.release-shadictl-binaries.result == 'success' && needs.sign-shadictl-binaries.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
