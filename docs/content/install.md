@@ -6,7 +6,8 @@ secrets, memory, and sandboxed command execution.
 ## Install
 
 Install `shadictl` with Homebrew on macOS, the install script on Linux, and
-WinGet on Windows. If you cannot use these methods, download the archive from
+WinGet or the install script on Windows. If you cannot use these methods,
+download the archive from
 the [GitHub releases page](https://github.com/agntcy/shadi/releases).
 
 === "macOS"
@@ -81,12 +82,29 @@ the [GitHub releases page](https://github.com/agntcy/shadi/releases).
 
     !!! note "WinGet availability"
         The WinGet package is available after WinGet accepts the manifest for
-        the release. If WinGet does not find the package yet, download the
-        Windows `.zip` archive from the releases page.
+        the release. If WinGet does not find the package yet, use the install
+        script below or download the Windows `.zip` archive from the releases
+        page.
+
+    Or use the install script, in Windows PowerShell 5.1 or PowerShell 7+. It
+    downloads the release archive for your architecture (x64 or ARM64),
+    verifies its SHA-256 checksum and installs `shadictl.exe` to
+    `%LOCALAPPDATA%\Programs\shadictl`:
+
+    ```powershell
+    irm https://agntcy.github.io/shadi/install.ps1 | iex
+    ```
+
+    On ARM64 Windows the script installs the native build. Releases published
+    before that build existed carry only the `x86_64` archive, so the script
+    falls back to it, and ARM64 Windows runs it under emulation. It reads
+    `SHADI_VERSION` and `SHADI_INSTALL_DIR` like the Linux installer.
 
 ## Upgrade and Pin a Version
 
-On Linux, run the install script again to upgrade to the latest release.
+On Linux, run the install script again to upgrade to the latest release. On
+Windows, run `winget upgrade --id AGNTCY.shadictl -e`, or run `install.ps1`
+again.
 
 To install or downgrade to a specific release, set `SHADI_VERSION`. It accepts
 `0.6.0`, `v0.6.0`, or the full release tag `agntcy-shadi-cli-v0.6.0`.
@@ -122,12 +140,14 @@ archives, and `.zip` for Windows archives.
 ## Advanced Installer Overrides
 
 These variables are for mirrors, staging, and local tests of the install
-script. Most users do not need them.
+scripts. Most users do not need them. `install.ps1` reads the same variables as
+`install.sh`, plus one more.
 
 | Variable | Effect |
 | --- | --- |
 | `SHADI_RELEASE_API_URL` | Replace the latest-release metadata endpoint. |
 | `SHADI_RELEASE_DOWNLOAD_BASE_URL` | Replace the release asset base URL. |
+| `SHADI_RELEASES_FEED_URL` | `install.ps1` only: replace the releases Atom feed it tries first. |
 
 ## Building from Source
 
@@ -150,24 +170,7 @@ Or run directly without installing:
 cargo run -p agntcy-shadi-cli -- --help
 ```
 
-`shadictl` needs nothing else installed: OpenSSL is built into the Windows
-binary, and the Visual C++ runtime it needs is declared as a WinGet dependency.
-
-Or use the install script, in Windows PowerShell 5.1 or PowerShell 7+. It
-downloads the release archive for your architecture (x64 or ARM64), verifies its
-SHA-256 checksum and installs `shadictl.exe` to
-`%LOCALAPPDATA%\Programs\shadictl`:
-
-```powershell
-irm https://agntcy.github.io/shadi/install.ps1 | iex
-```
-
-On ARM64 Windows the script installs the native build. Releases published
-before that build existed carry only the `x86_64` archive, so the script falls
-back to it, and ARM64 Windows runs it under emulation. It reads `SHADI_VERSION`
-and `SHADI_INSTALL_DIR` like the Linux installer.
-
-## Next steps
+## Next Steps
 
 - [Getting Started](getting_started.md) — Inspect the sandbox policy and run
   your first sandboxed command

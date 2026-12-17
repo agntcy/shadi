@@ -140,11 +140,15 @@ Rust crate releases are driven by `.github/workflows/release-rust.yml` using
    the primary release targets on every PR and `main` push: Linux
    `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, macOS
    `aarch64-apple-darwin` and `x86_64-apple-darwin`, and Windows
-   `x86_64-pc-windows-msvc`.
-- `.github/workflows/release-rust.yml` uploads `.tar.gz` or `.zip` archives
-   plus `.sha256` checksum files to each published `agntcy-shadi-cli-v*`
-   GitHub release in the same workflow run that `release-plz` uses to create
-   the release.
+   `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`.
+- `.github/workflows/release-rust.yml` builds a `.tar.gz` or `.zip` archive per
+   target in the same workflow run that `release-plz` uses to create the
+   release. Once every target has built, the `sign-shadictl-binaries` job signs
+   and attests each archive on an x64 runner (cosign has no Windows arm64
+   build) and uploads it with its `.sha256` checksum, Sigstore bundle and
+   provenance attestation to the published `agntcy-shadi-cli-v*` GitHub
+   release. If any target fails, nothing is uploaded and the WinGet and
+   Homebrew jobs do not run.
 - The hosted Linux installer at `https://agntcy.github.io/shadi/install.sh`
    is sourced from `docs/install.sh` and consumes the released Linux archives
    `shadictl-v<version>-x86_64-unknown-linux-gnu.tar.gz` or
@@ -155,9 +159,18 @@ Rust crate releases are driven by `.github/workflows/release-rust.yml` using
    do not require a per-release installer update. Only changes to asset names,
    supported Linux targets, or the hosting location require updates to
    `docs/content/install.sh` and `docs/content/install.md`.
-- WinGet publication uses the released Windows archive
-   `shadictl-v<version>-x86_64-pc-windows-msvc.zip` plus its `.sha256` sidecar
-   as the source of truth for the WinGet installer manifest.
+- The hosted Windows installer at `https://agntcy.github.io/shadi/install.ps1`
+   is sourced from `docs/content/install.ps1`. It consumes the released
+   `shadictl-v<version>-aarch64-pc-windows-msvc.zip` on ARM64 or
+   `shadictl-v<version>-x86_64-pc-windows-msvc.zip` otherwise, plus their
+   `.sha256` sidecars, and falls back to the `x86_64` archive for releases that
+   predate the `aarch64` build.
+- WinGet publication uses the released Windows archives
+   `shadictl-v<version>-x86_64-pc-windows-msvc.zip` and
+   `shadictl-v<version>-aarch64-pc-windows-msvc.zip` plus their `.sha256`
+   sidecars as the source of truth for the WinGet installer manifest. The
+   `aarch64` archive is optional, so a release cut before that build renders an
+   `x64` installer only.
 - `scripts/render_winget_manifests.py` renders the WinGet version,
    default-locale, and installer manifests for `AGNTCY.shadictl` directly from
    a released `agntcy-shadi-cli-v*` tag.
