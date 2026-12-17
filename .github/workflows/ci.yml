@@ -73,7 +73,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Setup Rust
         if: needs.changes.outputs.workspace == 'true'
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1
       - name: Setup Python
@@ -92,7 +92,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install just
         if: runner.os == 'Windows' && needs.changes.outputs.workspace == 'true'
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: just
       - name: Set OpenSSL env vars (Windows)
@@ -137,7 +137,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Setup Rust
         if: needs.changes.outputs.workspace == 'true'
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1
           components: clippy
@@ -152,7 +152,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
       - name: Install just
         if: needs.changes.outputs.workspace == 'true'
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: just
       # No `-D warnings`: the workspace still carries warn-level lints. This
@@ -172,7 +172,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1
       # `cargo test` below does not pass --locked, so a PR that changes a
