@@ -390,28 +390,13 @@
         assert!(resolved.policy.net_blocked());
 
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        {
-            let default_read = shadi_sandbox::canonicalize_path("/").expect("canonical root path");
-            assert_eq!(
-                resolved.policy.platform_profile(),
-                PlatformSandboxProfile::Minimal
-            );
-            assert!(!resolved
-                .policy
-                .allow_read()
-                .iter()
-                .any(|path| path == &default_read));
-        }
+        assert_eq!(
+            resolved.policy.platform_profile(),
+            PlatformSandboxProfile::Minimal
+        );
 
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        {
-            let default_read = shadi_sandbox::canonicalize_path("/").expect("canonical root path");
-            assert!(resolved
-                .policy
-                .allow_read()
-                .iter()
-                .any(|path| path == &default_read));
-        }
+        let root = shadi_sandbox::canonicalize_path("/").expect("canonical root path");
+        assert!(!resolved.policy.allow_read().iter().any(|path| path == &root));
     }
 
     #[test]

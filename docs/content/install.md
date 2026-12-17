@@ -1,104 +1,153 @@
 # Install the CLI
 
-This page covers the supported released-install flows for `shadictl`.
+`shadictl` is the command-line tool for SHADI. It manages sandbox policy,
+secrets, memory, and sandboxed command execution.
 
-## Linux
+## Install
 
-Install the latest released `shadictl` with a single command:
+Install `shadictl` with Homebrew on macOS, the install script on Linux, and
+WinGet on Windows. If you cannot use these methods, download the archive from
+the [GitHub releases page](https://github.com/agntcy/shadi/releases).
+
+=== "macOS"
+
+    ```bash
+    brew tap agntcy/shadi https://github.com/agntcy/shadi
+    brew trust agntcy/shadi
+    brew install shadictl
+    ```
+
+    To upgrade, run `brew upgrade shadictl`.
+
+=== "Linux"
+
+    ```bash
+    curl -fsSL https://agntcy.github.io/shadi/install.sh | bash
+    ```
+
+    The script installs the latest release for your CPU (`x86_64` or
+    `aarch64`). It downloads the release archive and its `.sha256` file from
+    the published `agntcy-shadi-cli-v*` GitHub release. It verifies the
+    checksum, and only then installs `shadictl`.
+
+    It puts `shadictl` in `/usr/local/bin` when you run it as root. Otherwise,
+    it uses `${XDG_BIN_HOME:-$HOME/.local/bin}`. Make sure that directory is on
+    your `PATH`. If it is not, the script prints the `export` command to add it.
+
+    To change the install, set a variable on the `bash` side of the pipe:
+
+    | Variable | Effect |
+    | --- | --- |
+    | `SHADI_VERSION` | Install a specific version, for example `0.6.0`. |
+    | `SHADI_INSTALL_DIR` | Install to this directory. |
+
+    ```bash
+    curl -fsSL https://agntcy.github.io/shadi/install.sh | env SHADI_VERSION=0.6.0 bash
+    ```
+
+    !!! note "Put the variable after the pipe"
+        A variable placed before `curl` does not reach the script. The script
+        then ignores it.
+
+    !!! tip "macOS"
+        On macOS, use Homebrew. Do not install with both methods, or you will
+        have two copies of `shadictl`.
+
+=== "Linux manual"
+
+    ```bash
+    VERSION=0.6.0
+    TARGET="$(uname -m)-unknown-linux-gnu"   # x86_64 or aarch64
+    ARCHIVE="shadictl-v${VERSION}-${TARGET}"
+
+    curl -LO "https://github.com/agntcy/shadi/releases/download/agntcy-shadi-cli-v${VERSION}/${ARCHIVE}.tar.gz"
+    tar -xzf "${ARCHIVE}.tar.gz"
+    sudo mv "${ARCHIVE}/shadictl" /usr/local/bin/shadictl
+    ```
+
+    The `uname -m` command picks the archive for your CPU (`x86_64` or
+    `aarch64`).
+
+=== "Windows"
+
+    ```powershell
+    winget install --id AGNTCY.shadictl -e
+    ```
+
+    To upgrade, run `winget upgrade --id AGNTCY.shadictl -e`.
+
+    `shadictl` needs nothing else installed. OpenSSL is built into the Windows
+    binary. WinGet installs the Visual C++ runtime for you.
+
+    !!! note "WinGet availability"
+        The WinGet package is available after WinGet accepts the manifest for
+        the release. If WinGet does not find the package yet, download the
+        Windows `.zip` archive from the releases page.
+
+## Upgrade and Pin a Version
+
+On Linux, run the install script again to upgrade to the latest release.
+
+To install or downgrade to a specific release, set `SHADI_VERSION`. It accepts
+`0.6.0`, `v0.6.0`, or the full release tag `agntcy-shadi-cli-v0.6.0`.
+
+The script replaces the existing `shadictl` binary in place. If the download or
+the checksum check fails, the script does not change the existing binary.
+
+## Verify Installation
 
 ```bash
-curl -fsSL https://agntcy.github.io/shadi/install.sh | bash
+shadictl --help
 ```
 
-The installer currently supports these published Linux release archives:
+## Verify Release Signatures
 
-- `x86_64-unknown-linux-gnu`
-- `aarch64-unknown-linux-gnu`
-
-For each install, it downloads the matching release archive and its `.sha256`
-sidecar from the published `agntcy-shadi-cli-v*` GitHub release, verifies the
-archive checksum, and only then installs `shadictl`.
-
-## Install Paths
-
-By default, the installer chooses a writable binary directory:
-
-- non-root: `${XDG_BIN_HOME:-$HOME/.local/bin}`
-- root: `/usr/local/bin`
-
-To install somewhere else, set `SHADI_INSTALL_DIR` on the `bash` side of the
-pipeline:
-
-```bash
-curl -fsSL https://agntcy.github.io/shadi/install.sh | env SHADI_INSTALL_DIR="$HOME/bin" bash
-```
-
-If the target directory is not already on `PATH`, the installer prints the
-export command needed to add it.
-
-## Pinning and Upgrades
-
-With no version override, rerunning the installer upgrades `shadictl` to the
-latest published CLI release.
-
-To install or downgrade to a specific release, set `SHADI_VERSION`:
-
-```bash
-curl -fsSL https://agntcy.github.io/shadi/install.sh | env SHADI_VERSION=0.1.1 bash
-```
-
-`SHADI_VERSION` accepts `0.1.1`, `v0.1.1`, or the full release tag
-`agntcy-shadi-cli-v0.1.1`.
-
-The installer replaces the existing `shadictl` binary in place. If the archive
-download or checksum validation fails, the existing binary is left untouched.
-
-## Verifying release signatures
-
-Every release archive is signed keylessly with [cosign](https://docs.sigstore.dev/)
-during the release workflow, producing a `<archive>.sigstore.json` bundle
-alongside the `.sha256` checksum. The install script only checks the
-checksum; the signature is for anyone who wants to confirm the archive was
-actually built by this repository's release workflow, not just that the
-bytes match what the release page lists.
+Every release archive is signed keylessly with [cosign](https://docs.sigstore.dev/).
+The release workflow creates a `<archive>.sigstore.json` bundle next to the
+`.sha256` checksum. The install script checks only the checksum. Use the
+signature to confirm that this repository's release workflow built the archive,
+and not only that the bytes match the release page.
 
 ```bash
 cosign verify-blob \
-  --bundle shadictl-vX.Y.Z-<target>.zip.sigstore.json \
+  --bundle shadictl-vX.Y.Z-<target>.<tar.gz|zip>.sigstore.json \
   --certificate-identity-regexp 'https://github.com/agntcy/shadi/\.github/workflows/release-rust\.yml@.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  shadictl-vX.Y.Z-<target>.zip
+  shadictl-vX.Y.Z-<target>.<tar.gz|zip>
 ```
 
-A successful verification prints `Verified OK`.
+A successful check prints `Verified OK`. Use `.tar.gz` for Linux and macOS
+archives, and `.zip` for Windows archives.
 
-## Environment Overrides
+## Advanced Installer Overrides
 
-These environment variables are supported by the installer:
+These variables are for mirrors, staging, and local tests of the install
+script. Most users do not need them.
 
-- `SHADI_VERSION`: install a specific published CLI release instead of the latest one.
-- `SHADI_INSTALL_DIR`: install `shadictl` into a specific directory.
-- `SHADI_RELEASE_API_URL`: advanced override for the latest-release metadata endpoint.
-- `SHADI_RELEASE_DOWNLOAD_BASE_URL`: advanced override for the release asset base URL.
+| Variable | Effect |
+| --- | --- |
+| `SHADI_RELEASE_API_URL` | Replace the latest-release metadata endpoint. |
+| `SHADI_RELEASE_DOWNLOAD_BASE_URL` | Replace the release asset base URL. |
 
-The two advanced overrides are primarily useful for mirrors, staging, and local
-validation of the installer script.
+## Building from Source
 
-## macOS and Windows
+**Prerequisites**: [Rust toolchain](https://rustup.rs/) (the workspace pins a
+specific version in `rust-toolchain.toml`)
 
-On macOS, install the released CLI with Homebrew:
+Use this path if you develop SHADI or need changes that are not released yet.
 
 ```bash
-brew tap agntcy/shadi https://github.com/agntcy/shadi
-brew install agntcy/shadi/shadictl
+git clone https://github.com/agntcy/shadi
+cd shadi
+
+# Binary location: target/release/shadictl
+cargo build -p agntcy-shadi-cli --release
 ```
 
-On Windows, once the matching manifest has landed in the default WinGet source,
-install or upgrade with:
+Or run directly without installing:
 
-```powershell
-winget install --id AGNTCY.shadictl -e
-winget upgrade --id AGNTCY.shadictl -e
+```bash
+cargo run -p agntcy-shadi-cli -- --help
 ```
 
 `shadictl` needs nothing else installed: OpenSSL is built into the Windows
@@ -120,6 +169,6 @@ and `SHADI_INSTALL_DIR` like the Linux installer.
 
 ## Next steps
 
-Once `shadictl` is installed, continue to [Getting Started](getting_started.md)
-to build from source, inspect the sandbox policy, and run your first
-sandboxed command.
+- [Getting Started](getting_started.md) — Inspect the sandbox policy and run
+  your first sandboxed command
+- [CLI Reference](cli.md) — Full reference for all `shadictl` commands

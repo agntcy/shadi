@@ -78,14 +78,6 @@ impl SandboxProfile {
     }
 
     pub fn defaults(self) -> ProfileDefaults {
-        // macOS Seatbelt and Linux Landlock both give a readable root without
-        // it costing anything, so only the platforms without that need "/"
-        // spelled out.
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        let wide_read: Vec<String> = Vec::new();
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        let wide_read: Vec<String> = vec!["/".to_string()];
-
         match self {
             Self::Strict => ProfileDefaults {
                 allow: vec![".".to_string()],
@@ -95,13 +87,13 @@ impl SandboxProfile {
             },
             Self::Balanced => ProfileDefaults {
                 allow: vec![".".to_string()],
-                read: wide_read,
+                read: Vec::new(),
                 write: Vec::new(),
                 net_block: true,
             },
             Self::Connected => ProfileDefaults {
                 allow: vec![".".to_string()],
-                read: wide_read,
+                read: Vec::new(),
                 write: Vec::new(),
                 net_block: false,
             },
@@ -547,11 +539,7 @@ mod profile_tests {
     #[test]
     fn strict_confines_reads_where_the_others_do_not() {
         assert_eq!(SandboxProfile::Strict.defaults().read, vec![".".to_string()]);
-        // Seatbelt and Landlock give a readable root for free; elsewhere it is
-        // spelled out, so the two cases differ by platform, not by profile.
-        assert_eq!(
-            SandboxProfile::Balanced.defaults().read,
-            SandboxProfile::Connected.defaults().read
-        );
+        assert!(SandboxProfile::Balanced.defaults().read.is_empty());
+        assert!(SandboxProfile::Connected.defaults().read.is_empty());
     }
 }
