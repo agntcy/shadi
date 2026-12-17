@@ -61,29 +61,28 @@ a way to pass work to agents that are not on that host.
 
 ## Install the CLI
 
-On Linux, install the latest released `shadictl` with:
+On macOS, install the latest released `shadictl` with Homebrew:
+
+```bash
+brew tap agntcy/shadi https://github.com/agntcy/shadi
+brew trust agntcy/shadi
+brew install shadictl
+```
+
+On Linux, install the latest released `shadictl` with the install script:
 
 ```bash
 curl -fsSL https://agntcy.github.io/shadi/install.sh | bash
 ```
 
-For pinned versions, custom install paths, and installer environment overrides,
-see [Install the CLI](https://agntcy.github.io/shadi/install/).
-
-On macOS, install the latest released `shadictl` formula with Homebrew:
-
-```bash
-brew tap agntcy/shadi https://github.com/agntcy/shadi
-brew install agntcy/shadi/shadictl
-```
-
-On Windows, once the matching WinGet manifest has landed in the default source,
-install or upgrade with:
+On Windows, install `shadictl` with WinGet:
 
 ```powershell
 winget install --id AGNTCY.shadictl -e
-winget upgrade --id AGNTCY.shadictl -e
 ```
+
+For pinned versions, custom install paths, manual downloads, and signature
+checks, see [Install the CLI](https://agntcy.github.io/shadi/install/).
 
 The formula builds from the published `agntcy-shadi-cli` release tag, which also
 carries prebuilt archives for Linux (`x86_64` and `aarch64`), macOS (`arm64` and
