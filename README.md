@@ -91,10 +91,10 @@ For pinned versions, custom install paths, manual downloads, and signature
 checks, see [Install the CLI](https://agntcy.github.io/shadi/install/).
 
 The formula builds from the published `agntcy-shadi-cli` release tag, which also
-carries prebuilt archives for Linux (`x86_64` and `aarch64`), macOS (`arm64` and
-`x86_64`), and Windows (`x86_64` and `aarch64`). Releases before the Windows
-`aarch64` build shipped only the `x86_64` Windows archive. For unreleased
-changes or any other host, use the source build flow below.
+carries prebuilt archives for Linux (`x86_64` and `aarch64`), macOS (`arm64`),
+and Windows (`x86_64` and `aarch64`). Releases before the Windows `aarch64`
+build shipped only the `x86_64` Windows archive. There is no Intel macOS build.
+For unreleased changes or any other host, use the source build flow below.
 
 Installing the `agentbridge` CLI is documented in
 [agentbridge](https://github.com/a2aproject/agentbridge), which builds and

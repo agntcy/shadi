@@ -122,9 +122,7 @@ def render_formula(tag: str) -> str:
             )
         return "\n\n".join(blocks)
 
-    macos_block = arch_blocks(
-        {"arm": "aarch64-apple-darwin", "intel": "x86_64-apple-darwin"}, "    "
-    )
+    macos_block = arch_blocks({"arm": "aarch64-apple-darwin"}, "    ")
     linux_block = arch_blocks(
         {"arm": "aarch64-unknown-linux-gnu", "intel": "x86_64-unknown-linux-gnu"}, "    "
     )

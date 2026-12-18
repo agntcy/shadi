@@ -20,6 +20,9 @@ the [GitHub releases page](https://github.com/agntcy/shadi/releases).
 
     To upgrade, run `brew upgrade shadictl`.
 
+    The release carries a macOS build for Apple Silicon only. On an Intel Mac,
+    build from source.
+
 === "Linux"
 
     ```bash

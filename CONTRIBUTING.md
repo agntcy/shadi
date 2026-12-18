@@ -139,7 +139,7 @@ Rust crate releases are driven by `.github/workflows/release-rust.yml` using
 - `.github/workflows/shadictl-binaries.yml` builds and packages `shadictl` for
    the primary release targets on every PR and `main` push: Linux
    `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, macOS
-   `aarch64-apple-darwin` and `x86_64-apple-darwin`, and Windows
+   `aarch64-apple-darwin`, and Windows
    `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`.
 - `.github/workflows/release-rust.yml` builds a `.tar.gz` or `.zip` archive per
    target in the same workflow run that `release-plz` uses to create the
