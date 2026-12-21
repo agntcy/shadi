@@ -102,7 +102,17 @@ pub fn spawn_sandboxed(command: &mut Command, policy: &SandboxPolicy) -> Result<
         "starting Windows AppContainer sandbox"
     );
 
-    let appcontainer = AppContainer::new(&profile_name, !policy.net_blocked()).map_err(|err| {
+    // An AppContainer can't be held to a host or a port: a remote net_allow
+    // entry opens the internet, while loopback and the local network stay closed.
+    let grant_internet = !policy.net_blocked() || policy.allows_remote_hosts();
+    if policy.net_blocked() && grant_internet {
+        warn!(
+            target: "shadi.sandbox.windows",
+            net_allow = ?policy.net_allow(),
+            "net_allow opens every internet host and port on Windows, not just the listed ones"
+        );
+    }
+    let appcontainer = AppContainer::new(&profile_name, grant_internet).map_err(|err| {
         delete_appcontainer_profile(&profile_name);
         SandboxError::ApplyFailed(err)
     })?;

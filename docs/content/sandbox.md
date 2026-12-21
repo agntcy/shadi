@@ -491,10 +491,14 @@ allows any port. The child gets `ALL_PROXY=socks5h://127.0.0.1:<port>`, and
 clients without SOCKS5 support, such as Python's urllib; both forms are checked
 against the same list. Loopback entries stay directly reachable so a local
 SLIM node still works. Kernel rules are fixed at launch, so a runtime `add_net_allow`
-patch changes only what the proxy allows. On Windows, `net_block` removes the
-AppContainer's network capability entirely and `net_allow` is not applied.
-`net_blocked` disables all TCP/IP; Unix-domain sockets can still be selectively
-allowed.
+patch changes only what the proxy allows.
+
+On Windows an AppContainer can't be held to a host or a port. With `net_block`,
+a `net_allow` entry for a host off this machine grants the `internetClient`
+capability, which reaches every internet host and port; loopback and the local
+network stay closed. With only loopback entries, or none, the sandbox has no
+TCP/IP at all. Unix-domain sockets can still be reached through a write grant on
+their folder.
 
 !!! warning "Proxy mode is refused on Windows"
 
