@@ -496,8 +496,10 @@ patch changes only what the proxy allows.
 On Windows an AppContainer can't be held to a host or a port. With `net_block`,
 a `net_allow` entry for a host off this machine grants the `internetClient`
 capability, which reaches every internet host and port; loopback and the local
-network stay closed. With only loopback entries, or none, the sandbox has no
-TCP/IP at all. Unix-domain sockets can still be reached through a write grant on
+network stay closed. It also grants the `shadiNetAllow` capability
+(`NET_ALLOW_CAPABILITY`), which a policy without `net_block` never gets, so a
+process can tell from its token that the network was blocked by default. With
+only loopback entries, or none, the sandbox has no TCP/IP at all. Unix-domain sockets can still be reached through a write grant on
 their folder.
 
 !!! warning "Proxy mode is refused on Windows"

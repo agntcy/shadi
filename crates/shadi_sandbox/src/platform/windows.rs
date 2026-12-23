@@ -104,15 +104,18 @@ pub fn spawn_sandboxed(command: &mut Command, policy: &SandboxPolicy) -> Result<
 
     // An AppContainer can't be held to a host or a port: a remote net_allow
     // entry opens the internet, while loopback and the local network stay closed.
-    let grant_internet = !policy.net_blocked() || policy.allows_remote_hosts();
-    if policy.net_blocked() && grant_internet {
+    let mut capabilities = Vec::new();
+    if !policy.net_blocked() {
+        capabilities.push("internetClient");
+    } else if policy.allows_remote_hosts() {
         warn!(
             target: "shadi.sandbox.windows",
             net_allow = ?policy.net_allow(),
             "net_allow opens every internet host and port on Windows, not just the listed ones"
         );
+        capabilities.extend(["internetClient", crate::NET_ALLOW_CAPABILITY]);
     }
-    let appcontainer = AppContainer::new(&profile_name, grant_internet).map_err(|err| {
+    let appcontainer = AppContainer::new(&profile_name, &capabilities).map_err(|err| {
         delete_appcontainer_profile(&profile_name);
         SandboxError::ApplyFailed(err)
     })?;
@@ -349,19 +352,18 @@ struct AppContainer {
 }
 
 impl AppContainer {
-    fn new(name: &str, grant_internet: bool) -> Result<Self, String> {
-        let sid = create_or_derive_appcontainer_sid(name)?;
-        let (caps, capability_sids) = if grant_internet {
-            derive_internet_client_capabilities()?
-        } else {
-            (Vec::new(), Vec::new())
+    fn new(name: &str, capabilities: &[&str]) -> Result<Self, String> {
+        let mut container = Self {
+            sid: create_or_derive_appcontainer_sid(name)?,
+            caps: Vec::new(),
+            capability_sids: Vec::new(),
         };
-
-        Ok(Self {
-            sid,
-            caps,
-            capability_sids,
-        })
+        for capability in capabilities {
+            let (caps, sids) = derive_capabilities(capability)?;
+            container.caps.extend(caps);
+            container.capability_sids.extend(sids);
+        }
+        Ok(container)
     }
 
     fn sid(&self) -> *mut core::ffi::c_void {
@@ -417,9 +419,10 @@ fn create_or_derive_appcontainer_sid(name: &str) -> Result<*mut core::ffi::c_voi
     Ok(sid)
 }
 
-fn derive_internet_client_capabilities(
+fn derive_capabilities(
+    name: &str,
 ) -> Result<(Vec<SID_AND_ATTRIBUTES>, Vec<*mut core::ffi::c_void>), String> {
-    let cap_name = to_wide("internetClient");
+    let cap_name = to_wide(name);
     let mut caps_raw: *mut *mut core::ffi::c_void = std::ptr::null_mut();
     let mut group_caps_raw: *mut *mut core::ffi::c_void = std::ptr::null_mut();
     let mut cap_count: u32 = 0;
