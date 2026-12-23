@@ -274,6 +274,19 @@ impl SandboxPolicy {
 }
 
 /// Split `host:port` or `[v6]:port`; `Ok(None)` when the entry names no port.
+impl SandboxPolicy {
+    /// Whether `net_allow` names a destination off this machine.
+    ///
+    /// A Windows AppContainer can't match a host or a port, only allow the
+    /// internet as a whole, so such an entry opens it there.
+    pub fn allows_remote_hosts(&self) -> bool {
+        self.net_allow.iter().any(|entry| match split_host_port(entry) {
+            Ok(Some((host, _))) => !is_loopback_host(host),
+            _ => !is_loopback_host(entry.trim_start_matches('[').trim_end_matches(']')),
+        })
+    }
+}
+
 fn split_host_port(entry: &str) -> Result<Option<(&str, u16)>, String> {
     let (host, port) = if let Some(rest) = entry.strip_prefix('[') {
         match rest.split_once("]:") {
@@ -314,6 +327,19 @@ mod tests {
 
     fn tmp_root() -> String {
         std::env::var("SHADI_TMP_DIR").unwrap_or_else(|_| "./.tmp".to_string())
+    }
+
+    #[test]
+    fn only_entries_off_this_machine_count_as_remote_hosts() {
+        let local = SandboxPolicy::new()
+            .allow_network_destination("127.0.0.1:46357")
+            .allow_network_destination("[::1]:443")
+            .allow_network_destination("localhost");
+        assert!(!local.allows_remote_hosts());
+        assert!(!SandboxPolicy::new().allows_remote_hosts());
+
+        let remote = local.allow_network_destination("api.anthropic.com:443");
+        assert!(remote.allows_remote_hosts());
     }
 
     #[test]

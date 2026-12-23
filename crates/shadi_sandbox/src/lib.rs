@@ -51,6 +51,15 @@ pub const SANDBOX_ACTIVE_ENV: &str = "SHADI_SANDBOX_ACTIVE";
 /// the enclosing policy blocks network by default ([`SandboxPolicy::net_blocked`]).
 pub const SANDBOX_NET_BLOCKED_ENV: &str = "SHADI_SANDBOX_NET_BLOCKED";
 
+/// Capability an AppContainer gets on Windows when a remote `net_allow` entry
+/// opens the internet under `net_block`. An unblocked policy gets the same
+/// `internetClient` token without it, so a process checks for this
+/// capability's SID (`DeriveCapabilitySidsFromName`) to learn that the
+/// network was blocked by default. A process can't add capabilities to its
+/// own token, but the marker is only as trustworthy as its launcher, and it
+/// doesn't narrow what the container can reach.
+pub const NET_ALLOW_CAPABILITY: &str = "shadiNetAllow";
+
 /// Whether the current process is running under a SHADI sandbox that blocks
 /// network by default (exceptions carved out via `net_allow` are fine — the
 /// point is default-deny, not zero connectivity).
