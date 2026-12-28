@@ -88,7 +88,7 @@ jobs:
 
       - name: Install just
         if: needs.changes.outputs.workspace == 'true'
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
         with:
           tool: just
 
@@ -98,7 +98,7 @@ jobs:
 
       - name: Install cargo-llvm-cov
         if: needs.changes.outputs.workspace == 'true'
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
         with:
           tool: cargo-llvm-cov
 

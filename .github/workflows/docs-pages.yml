@@ -56,7 +56,7 @@ jobs:
       - name: Install docs dependencies
         run: uv pip install --system mkdocs mkdocs-material pymdown-extensions
       - name: Install just
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
         with:
           tool: just
       - name: Build docs
