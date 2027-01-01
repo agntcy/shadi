@@ -128,6 +128,15 @@ shadi(demo)> /policy patch --force --add-read /usr/sbin --add-allow /tmp
 
 On Linux, use `--add-read /var/log`. `--add-allow` grants read and write.
 
+!!! note "Linux and `/dev/null`"
+
+    On Linux the sandbox currently refuses writes to `/dev/null`
+    ([#569](https://github.com/agntcy/shadi/issues/569)). The demo script
+    redirects its probes to `/dev/null`, so on Linux the read and write probes
+    keep printing `denied` even after this patch, although `/var/log` and
+    `/tmp/shadi-demo-marker` are allowed. Add `--add-allow /dev/null` to the
+    patch (or run the two commands without the redirect) to see `allowed`.
+
 The kernel rules a process starts with can't be widened afterwards, so
 `shadictl` stops the script and starts it again under the new policy. The
 hosts allowed in step 3 stay allowed:
