@@ -86,6 +86,7 @@ nav:
       - Operations: operations.md
       - Telemetry: telemetry.md
   - Demos:
+      - Sandbox a coding agent with a preset: demos/preset-sandbox.md
       - Change a running sandbox's policy: demos/live-policy.md
   - Integrations:
       - API Guide: api_integration.md
